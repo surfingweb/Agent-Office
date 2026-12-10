@@ -1,0 +1,321 @@
+<div align="center">
+
+<img src="plugin/.claude-plugin/icon.png" width="96" alt="Agent Office 3D icon">
+
+# Agent Office 3D
+
+**A Claude Code plugin (also for Codex CLI) that gives every sub-agent a desk in a 3D office.**
+Watch them work, see your containers fail, walk in and read their screens.
+
+![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-e0a03a)
+![Codex CLI plugin](https://img.shields.io/badge/Codex_CLI-plugin-10a37f)
+![Node 18+](https://img.shields.io/badge/node-18%2B-3b82c4)
+![Windows · macOS · Linux](https://img.shields.io/badge/Windows%20·%20macOS%20·%20Linux-supported-2f9e64)
+![License MIT](https://img.shields.io/badge/license-MIT-7c4dff)
+
+[Documentation](https://surfingweb.github.io/Agent-Office/) · [Install](#install) · [Codex CLI](#use-with-codex-cli)
+
+<img src="docs/office.png" alt="Top view of the 3D office with Manager, Flutter, Backend, QA, DevOps and ML rooms" width="100%">
+
+</div>
+
+## What it does
+
+- **Every sub-agent gets a room.** When Claude delegates work, the agent walks to its desk and every `Edit`, `Bash` or `Read` shows up as a speech bubble.
+- **Your project decides the team.** `/agent-office:setup` reads the repository and creates one agent per area — Flutter, backend, DevOps, QA… The building grows a furnished room for each one.
+- **Errors have a severity.** Every log line, failed tool call and container state is graded *minor*, *moderate*, *major* or *critical*. Agents, desks, monitors and lists take that colour, and from the level you choose the agent panics — red alarm light, siren on the server rack, a trip to the lounge. A line that repeats is grouped into one entry with a counter and raised one level.
+- **Stopped containers send agents to the lounge.** When a Docker container exits, crash-loops or turns unhealthy, its agent sits on the sofa until the service is back.
+- **Boss mode.** Press <kbd>B</kbd>, walk through the office in third person, stand at a desk and press <kbd>E</kbd> to read that agent's terminal.
+- **Claude Code and Codex in one office.** Run both on the same project and each agent wears a **CLAUDE** or **CODEX** tag, so you see which tool is doing what.
+- **Day and night.** One click switches the office between a sunny day and a lamp-lit night.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/severity.png" alt="Agents coloured by error severity, with the Errors settings open"><br><sub>Error severity: settings and colours by level</sub></td>
+<td width="50%"><img src="docs/terminal.png" alt="Boss mode with an agent's terminal open"><br><sub>Boss mode: reading the backend agent's terminal</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/flutter-room.png" alt="Inside the Flutter room with a device lab"><br><sub>The Flutter room, built by <code>/agent-office:setup</code></sub></td>
+<td width="50%"><img src="docs/night.png" alt="The office at night with lamps on"><br><sub>Night mode</sub></td>
+</tr>
+</table>
+
+## Install
+
+You need [Claude Code](https://claude.com/claude-code) and **Node.js 18 or newer**. Nothing else — the server uses only Node's standard library and the 3D interface ships prebuilt.
+
+Inside Claude Code:
+
+```
+/plugin install agent-office --marketplace surfingweb/Agent-Office
+```
+
+Or from your terminal:
+
+```bash
+claude plugin marketplace add surfingweb/Agent-Office
+claude plugin install agent-office@agent-office
+```
+
+## Quick start
+
+1. Open Claude Code in your project:
+   ```bash
+   cd my-project
+   claude
+   ```
+   The office server starts on its own when the session starts.
+2. Run `/agent-office:office` — it opens the office in your browser (usually `http://127.0.0.1:4777`). Switch the panel to **Live**.
+3. Run `/agent-office:setup` — Claude reads your project, writes the agents and the office builds their rooms.
+4. Give Claude work as usual, for example *"ask the flutter agent to build the login screen"*, and watch the agent walk to its desk.
+
+### Try it without Claude
+
+```bash
+git clone https://github.com/surfingweb/Agent-Office
+cd Agent-Office
+node plugin/office/ctl.mjs start
+```
+
+Open `http://127.0.0.1:4777`. **Simulation** mode runs a pretend team with staged errors and container crashes. Type `flutter` into the "+ teammate" field to watch a new room being built. Stop it with `node plugin/office/ctl.mjs stop`.
+
+## Use with Codex CLI
+
+The plugin also runs under OpenAI's [Codex CLI](https://developers.openai.com/codex), which has its own [hooks](https://developers.openai.com/codex/hooks) (on by default). You need Node.js 18 or newer here too.
+
+```bash
+codex plugin marketplace add surfingweb/Agent-Office
+codex plugin add agent-office@agent-office
+```
+
+Then start `codex` in your project and open `/hooks` once: Codex skips plugin hooks until you review and trust them. The office server starts with the next session. Open `http://127.0.0.1:4777` and switch the panel to **Live**.
+
+- Shell commands and file edits appear as speech bubbles. When a command's last lines contain an error (`Error:`, `FAILED`, a stack trace…), the agent panics.
+- Sub-agents walk to their desks with the task they were given and back to the lounge when they finish. Custom agents in `.codex/agents/*.toml` get their own rooms, just like `.claude/agents/*.md`; sub-agents without a role use the **helper** room.
+- **Both at once.** Claude Code and Codex can work on the same project at the same time. Each session's calls stay with its own agents, and once Codex shows up every agent gets a **CLAUDE** or **CODEX** tag (the premium office too, with *LIVE · CLAUDE CODE + CODEX* in the top bar). A Claude-only office looks exactly as before.
+- The slash commands above are for Claude Code. In Codex, open the address yourself, or run `node <plugin folder>/office/ctl.mjs start --open`.
+- Codex does not run hooks for hosted tools such as web search, so those calls don't show up. Codex reports no exit code to hooks, so a failed command is recognised by its output.
+- Like with Claude, the office spends **no model tokens**: the hooks only post to the local server.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/agent-office:office` | Starts the server if needed and opens the office in your browser |
+| `/agent-office:doctor` | Explains why the office doesn't open: server, port, address, Docker |
+| `/agent-office:setup` | Reads the project, writes `.claude/agents/*.md` and `.agent-office.json`, builds the rooms |
+| `/agent-office:office-watch <agent> <command…>` | Runs a command and streams its output to an agent |
+| `/agent-office:office-stop` | Stops this project's office (`--all` stops every office) |
+| `/agent-office:premium <pack folder>` | Builds the premium office from your own Synty POLYGON Office pack (see below) |
+| <kbd>C</kbd> in the office | Cinema camera: drifts around and flies to whoever is busy |
+
+## Premium office
+
+The free office is drawn in code. The premium office is a full building with real 3D furniture and animated people, built on **your own computer** from the **Synty POLYGON Office** asset pack (paid, you buy it once) with Blender (free) and, optionally, 11 free Mixamo animations. The pack never goes into this repository or anywhere else.
+
+**[Step-by-step guide → PREMIUM.md](PREMIUM.md)**: what to buy and download, what the files look like, and the Mixamo settings.
+
+Short version: install the plugin, put the pack zip in Downloads, open Claude Code and paste:
+
+```text
+Build my premium Agent Office. My Synty POLYGON Office zip is in Downloads and my Mixamo clips are in Downloads/mixamo. When it's built, open the office.
+```
+
+Claude runs `/agent-office:premium`, which finds your files, converts them in about a minute and opens the office.
+
+## Boss mode
+
+| Key | Action |
+|---|---|
+| <kbd>B</kbd> | Enter boss mode (you appear next to the entrance) |
+| <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> / arrows | Walk, relative to the camera |
+| <kbd>Shift</kbd> | Run |
+| Mouse drag / wheel | Turn and zoom the camera |
+| <kbd>E</kbd> | Open the monitor you're standing at |
+| <kbd>Esc</kbd> | Close the monitor, then leave boss mode |
+
+Every desk's monitor shows its agent's latest log lines and turns red when the agent panics. The DevOps monitoring wall lists every service; the meeting-room screen shows the whole event feed. Agents greet you as you pass — the ones in trouble tell you what broke. Boss mode needs a keyboard.
+
+## What the office watches
+
+### Claude Code
+
+Hooks report prompts, tool calls and sub-agents: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure`, `SessionEnd`. The hook script waits at most about a second and always exits successfully, so Claude is never slowed down — even when the office is closed.
+
+### Codex CLI
+
+The same hook script runs under Codex with `--codex` (see [Use with Codex CLI](#use-with-codex-cli)). It listens to `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `SubagentStart`, `SubagentStop`, `Stop`, `Interrupt` and `SessionEnd`, and turns them into the same office events. It prints nothing, because Codex would add hook output to the model's context.
+
+| Codex | In the office |
+|---|---|
+| shell commands (`Bash`) | speech bubble with the command; an error in the last lines of output makes the agent panic |
+| file edits (`apply_patch`) | `Edit` / `Write` bubble with the file name |
+| MCP and other local tools | bubble with the tool name |
+| `spawn_agent`, then `SubagentStart` / `SubagentStop` | the sub-agent walks to its desk with its task, then back to the lounge |
+| `wait_agent`, `send_message` and the other agent-control tools | nothing (they are plumbing, not work) |
+| `Interrupt` | the manager stops |
+
+### Docker
+
+If `docker` is on your `PATH`, every container that runs while the office is open is tracked and its logs are followed. A container belongs to an agent by, in order:
+
+1. `containers` in `.agent-office.json` (a compose service name like `api` also matches `shop-api-1`)
+2. a role name inside the container name (`shop-flutter-web` → `flutter`)
+3. its kind (`api`, `db`, `worker` → backend · `web`, `next` → frontend · `nginx`, `redis`, `grafana` → devops)
+
+No Docker? Everything else keeps working.
+
+### Terminal commands and log files
+
+Run a command through the wrapper — output still appears in your terminal:
+
+```bash
+node <plugin folder>/office/run.mjs --agent flutter -- flutter run
+```
+
+`/agent-office:office-watch flutter flutter run` does the same from inside Claude. Each line is graded by [severity](#error-severity); a non-zero exit is *major*. Log files are listed in `.agent-office.json`.
+
+## Error severity
+
+The server grades every line before the office sees it. The rules are in `plugin/office/severity.mjs` and covered by `node --test plugin/office/severity.test.mjs`.
+
+| Level | Colour | When |
+|---|---|---|
+| Info | ![](https://img.shields.io/badge/-%20-64748B) grey | ordinary log lines, 2xx / 3xx / 404 access log |
+| Minor | ![](https://img.shields.io/badge/-%20-EAB308) yellow `#EAB308` | warning, deprecated, retrying, timeout, 4xx other than 404 |
+| Moderate | ![](https://img.shields.io/badge/-%20-F97316) orange `#F97316` | one ERROR line, a caught exception, a failed tool call, one 5xx |
+| Major | ![](https://img.shields.io/badge/-%20-DC2626) red `#DC2626` | Traceback, unhandled exception, `SomethingError:` / `SomethingException:`, container `unhealthy`, a command exiting non-zero |
+| Critical | ![](https://img.shields.io/badge/-%20-7F1D1D) blood red `#7F1D1D` | FATAL, PANIC, CRITICAL, OOMKilled, segfault, container exited with an error or restarting 3+ times in 3 minutes, database auth errors (`password authentication failed`, `role … does not exist`), `ECONNREFUSED` to a database |
+
+- **Repeats.** The same line (timestamps, numbers and ids removed) seen 5 times within 2 minutes moves up one level. It stays one grouped entry with a counter, so a Postgres FATAL every 10 seconds shows as one critical row `×12`, not a flood.
+- **Recovery.** A container that comes back `up` clears its problem. A log problem that has not repeated for 2 minutes steps down one level every 20 seconds until it is gone, and the agent returns to work.
+- **"0 errors", "no errors found", `error_handler`** and similar are not errors.
+
+### Settings
+
+Open **Errors** in the office panel:
+
+| Setting | Options | Default |
+|---|---|---|
+| Panic threshold | Minor · Moderate · Major · Critical — from this level the agent panics: red light, siren, lounge | Major |
+| Colour mode | **By status** — bubbles, desk lamp, monitor, Services and Events in the level's colour · **Red only** — like before: red from the threshold, nothing below | By status |
+| Sound | Off · Major · Critical | Critical |
+| Events feed | All · Minor+ · Moderate+ · Major+ — hide lower levels | All |
+
+Your choice is saved in this browser. A project can set its own defaults and rules in `.agent-office.json`:
+
+```json
+{
+  "severity": {
+    "panicAt": "major",
+    "sound": "critical",
+    "colorMode": "status",
+    "feedMin": "minor",
+    "rules": {
+      "critical": ["payment gateway down"],
+      "ignore": ["/api/extension/commands/next"]
+    }
+  }
+}
+```
+
+`rules` takes regular expressions per level (`critical`, `major`, `moderate`, `minor`, `info`) and `ignore` for lines the office should never show. Without a `severity` key everything works with the defaults above. The top of the panel counts active problems by level: **● 2 critical ● 1 major ● 4 minor**.
+
+## Configuration
+
+`.agent-office.json` in your project root is optional — `/agent-office:setup` writes it for you.
+
+```json
+{
+  "team": [
+    { "id": "flutter", "name": "Flutter" },
+    { "id": "backend" },
+    { "id": "devops" }
+  ],
+  "containers": { "api": "backend", "redis": "devops" },
+  "ignoreContainers": [],
+  "logs": [{ "path": "logs/api.log", "agent": "backend" }],
+  "allContainers": false,
+  "docker": true
+}
+```
+
+The team comes from `team` in this file, otherwise from your project's `.claude/agents/*.md`, otherwise the three agents the plugin ships (`backend`, `frontend`, `devops`). Changes are picked up within two seconds: new roles get a room and walk in through the front door.
+
+| Environment variable | Default | Meaning |
+|---|---|---|
+| `AGENT_OFFICE_PORT` | `4777` | First port to try; the next 13 are fallbacks |
+| `AGENT_OFFICE_AUTOSTART` | `1` | Set to `0` to stop the server starting with each session |
+| `AGENT_OFFICE_RUN_DIR` | `~/.agent-office/run` | Where running offices record their address, and their logs |
+| `AGENT_OFFICE_IDLE_MINUTES` | `120` | An office with no browser open and no events for this long stops; the next prompt starts it again (`0` = never) |
+| `AGENT_OFFICE_DEBUG` | — | Print every event the server receives |
+
+### Day and night
+
+Pick **Day** or **Night** in the panel; the office remembers your choice. The office never looks up your location and makes no requests to outside services (apart from loading its fonts).
+
+## Troubleshooting
+
+**The office doesn't open / the panel says "Server not found".**
+Run `/agent-office:doctor` in Claude (or `node plugin/office/ctl.mjs doctor`). It checks which address answers, whether port 4777 is free, taken or reserved by Windows, shows the server log and tells you what to do.
+
+The server is built to find a working address by itself: it listens on `127.0.0.1` (also `[::1]`), and if port 4777 is taken by another program or reserved by Windows (Hyper-V, WSL and Docker reserve port ranges) it moves to 4778, 4779 … 4790, then any free port. The address it picked is saved in `~/.agent-office/run/servers/<project hash>.json` (readable only by you), and the hooks and commands find it from there. `/agent-office:office` always prints the address in use plus an alternative (`localhost`).
+
+**Several projects at once.**
+Each project gets its own office on its own port (4777, 4778, …), and a project's hooks only ever post to that project's office. `node plugin/office/ctl.mjs status` lists every running office; the office panel has a switcher when more than one is running. An office stops by itself after 2 hours with no browser open and no activity; `/agent-office:office-stop --all` stops them all at once.
+
+**`Cannot find module …ctl.mjs`.**
+Check the path is relative to where you are. Inside the repository folder it's `node plugin/office/ctl.mjs start` (on Windows `node plugin\office\ctl.mjs start`).
+
+**A console window flashes every few seconds on Windows.**
+Fixed in 1.1.1. Stop the old server (`node plugin\office\ctl.mjs stop`), then reinstall the plugin:
+```
+claude plugin uninstall agent-office@agent-office
+claude plugin marketplace update agent-office
+claude plugin install agent-office@agent-office
+```
+
+**I want a fixed port.**
+Set `AGENT_OFFICE_PORT` before starting Claude; the server tries that port first and the next ones after it.
+
+**A container is mapped to the wrong agent.**
+Add it to `containers` in `.agent-office.json`.
+
+## How it works
+
+```
+Claude Code / Codex hooks ──┐
+docker ps / logs ───────────┼──> plugin/office/server.mjs (127.0.0.1:4777) ──SSE──> 3D office in your browser
+run.mjs, log files ─────────┘
+```
+
+```
+app/      React + Three.js (React Three Fiber) source of the office
+plugin/   the plugin: hooks (Claude Code: hooks.json, Codex: codex.json), agents, commands, server and the built UI
+test/     tests for the Codex adapter
+docs/     documentation site (GitHub Pages) and screenshots
+```
+
+## Develop
+
+```bash
+cd app
+npm install
+npm run dev                         # interface with hot reload at http://localhost:5173
+node ../plugin/office/server.mjs    # in a second terminal
+npm run build                       # writes the production interface to plugin/ui — commit it
+
+cd ../premium-app                   # the premium office (needs your converted models for anything but the UI)
+npm install && npm run build        # writes plugin/ui-premium — commit it
+claude plugin validate ../plugin
+node --test ../test/codex.test.mjs ../plugin/office/severity.test.mjs   # adapter and severity tests
+```
+
+Load your working copy without a marketplace: `claude --plugin-dir ./plugin`.
+
+To publish the documentation site, enable GitHub Pages: **Settings → Pages → Deploy from a branch → `main` / `/docs`**.
+
+
+## License
+
+[MIT](LICENSE)

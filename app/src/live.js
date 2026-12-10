@@ -1,0 +1,325 @@
+// Live mode: turns events from Claude Code hooks, Docker, terminals and log files into
+// agent actions.
+import { useOffice } from './store.js';
+import { fromLegacy, isLevel, severityOf } from './severity.js';
+import { tr } from './i18n.js';
+import { personName } from './crew.js';
+import { str, obj, num } from './safe.js';
+
+// Served by the office server itself: use that address. Opened from the Vite dev server (5173)
+// or from a file: look for the server on 127.0.0.1 / localhost, ports 4777…4790.
+const served = !(location.port === '5173' || location.protocol === 'file:');
+export let SERVER = served ? location.origin : 'http://127.0.0.1:4777';
+let resolving = null;
+export function resolveServer() {
+  if (served) return Promise.resolve(SERVER);
+  resolving ??= (async () => {
+    const bases = [];
+    for (let p = 4777; p <= 4790; p++) for (const h of ['127.0.0.1', 'localhost']) bases.push(`http://${h}:${p}`);
+    const found = await new Promise((resolve) => {
+      let left = bases.length;
+      for (const b of bases) {
+        fetch(`${b}/health`, { signal: AbortSignal.timeout(1200) })
+          .then((r) => r.json()).then((j) => (j?.name === 'agent-office' ? resolve(b) : --left || resolve(null)))
+          .catch(() => --left || resolve(null));
+      }
+    });
+    resolving = null;
+    if (found) SERVER = found;
+    return SERVER;
+  })();
+  return resolving;
+}
+// Forget an in-flight scan, so the next resolveServer() looks again (the server may have moved).
+export function resetServer() { resolving = null; }
+const S = () => useOffice.getState();
+const SPAWN_TOOLS = new Set(['Task', 'Agent']);
+const short = (s, n = 60) => { s = str(s); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+const base = (p) => (p ? p.split(/[\\/]/).pop() : '');
+const firstLine = (s) => str(s).split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join(' · ');
+
+function describe(tool, input = {}) {
+  const f = (k) => str(input[k]);
+  if (f('file_path')) return `${tool} ${base(f('file_path'))}`;
+  if (f('command')) return `${tool} ${short(f('command'), 48)}`;
+  if (f('pattern')) return `${tool} "${short(f('pattern'), 30)}"`;
+  if (f('url')) return `${tool} ${short(f('url'), 40)}`;
+  if (f('query')) return `${tool} "${short(f('query'), 36)}"`;
+  return tool || tr('action');
+}
+
+// Plugin agents arrive as "agent-office:backend"; in the office they are "backend"
+const norm = (n) => { n = str(n); return n ? n.split(':').pop() : ''; };
+
+// Hook events come from outside: give the fields the handlers read a safe type, so one odd
+// event (a number as a prompt, an object as a name) cannot break a render later.
+const TEXT_FIELDS = ['hook', 'hook_event_name', 'tool', 'tool_name', 'prompt', 'text', 'name', 'detail', 'error', 'stderr',
+  'agent', 'agent_type', 'session_id', 'tool_use_id', 'source', 'key', 'project'];
+function cleanEvent(raw) {
+  const e = { ...raw };
+  for (const k of TEXT_FIELDS) if (k in e) e[k] = str(e[k]);
+  if ('input' in e) e.input = obj(e.input);
+  if ('tool_input' in e) e.tool_input = obj(e.tool_input);
+  if ('count' in e) e.count = num(e.count);
+  return e;
+}
+
+let running = []; // started sub-agents (fallback when agent_type is missing): { id, agent, session, async }
+// Several sessions (e.g. Claude Code and Codex) write to one office: the fallback stays within a session.
+const sameSession = (e) => (r) => !e.session_id || !r.session || r.session === e.session_id;
+const lastOf = (e, list = running) => list.filter(sameSession(e)).at(-1);
+// a background sub-agent always sends agent_type; the fallback is only for foreground ones
+const actorOf = (e) => norm(e.agent_type) || lastOf(e, running.filter((r) => !r.async))?.agent || 'manager';
+
+function startSub(agent, task) {
+  const s = S();
+  s.ensureAgent(agent);
+  const a = S().agents[agent];
+  S().patch(agent, { activeAt: Date.now() });
+  if (a.dest === 'desk' && (a.state === 'working' || (a.state === 'walking' && a.after?.state === 'working'))) return;
+  S().patch(agent, { task });
+  S().goToDesk(agent, { state: 'working' });
+  S().log(agent, tr('Took a task: {task}', { task }));
+}
+
+function finishSub(agent) {
+  const s = S();
+  if (!s.agents[agent]) return;
+  s.log(agent, tr('✓ Task done'));
+  s.say(agent, tr('Done!'), 2500, 'ok');
+  s.patch(agent, { task: '' });
+  const finishedAt = Date.now();
+  // go rest, unless the agent was given new work in the meantime
+  setTimeout(() => { const a = S().agents[agent]; if (a && a.activeAt <= finishedAt) S().goToLounge(agent); }, 1200);
+}
+
+export function handleEvent(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  const e = cleanEvent(raw);
+  const s = S();
+  const hook = e.hook ?? e.hook_event_name;
+  const tool = e.tool ?? e.tool_name;
+  const input = e.input ?? e.tool_input ?? {};
+  // Which tool the event came from. The CLAUDE / CODEX tag appears only once Codex has been seen,
+  // so a Claude-only office looks exactly as before.
+  const src = e.source === 'codex' ? 'codex' : 'claude';
+  if (src === 'codex' && !useOffice.getState().codexSeen) useOffice.setState({ codexSeen: true });
+  const mark = (id) => { const a = id && S().agents[id]; if (a && a.source !== src) S().patch(id, { source: src }); };
+
+  switch (hook) {
+    case 'Team': {
+      if (Array.isArray(e.team)) s.setTeam(e.team);
+      break;
+    }
+    case 'Settings': {
+      if (e.severity && typeof e.severity === 'object') s.setServerSeverity(e.severity);
+      break;
+    }
+    case 'Snapshot': {
+      // Sent on every (re)connect. The first one of a session sets the team up exactly as the
+      // project has it; later ones (after a reconnect) only merge, so nobody is reset.
+      if (e.severity && typeof e.severity === 'object') s.setServerSeverity(e.severity);
+      if (e.project) useOffice.setState({ project: e.project });
+      const key = `${SERVER}|${e.project}`;
+      const first = snapKey !== key;
+      snapKey = key;
+      if (Array.isArray(e.team)) s.setTeam(e.team, first ? { replace: true } : {});
+      if (Array.isArray(e.services)) for (const sv of e.services) S().setService(sv);
+      replayLogs(e.logs);
+      break;
+    }
+    case 'Service': s.setService(e); break;
+    case 'Log': {
+      const id = norm(e.agent) || 'devops';
+      s.ensureAgent(id);
+      // newer servers send `severity`; older ones only `level`
+      const sev = isLevel(e.severity) ? e.severity : fromLegacy(e.level);
+      if (sev === 'info') S().log(id, e.text, 'info', e.source, { key: e.key || null, count: e.count });
+      else S().alert(id, sev, short(e.text, 110), e.source, { key: e.key || null, count: e.count });
+      break;
+    }
+    case 'SessionStart': {
+      // forget only this session's sub-agents; another session may still be running
+      running = running.filter((r) => !sameSession(e)(r));
+      s.goToDesk('manager', { state: 'idle' });
+      mark('manager');
+      s.say('manager', tr('Session started'));
+      s.log('manager', tr('Session started'));
+      break;
+    }
+    case 'SessionEnd': {
+      s.setState('manager', 'idle');
+      s.say('manager', tr('Session closed 👋'));
+      s.log('manager', tr('Session closed'));
+      break;
+    }
+    case 'UserPromptSubmit': {
+      // a background sub-agent reporting back arrives as a prompt; it is not a new request
+      if (/^\s*<(task-notification|agent-message)\b/.test(e.prompt || '')) break;
+      const p = short(e.prompt, 80) || tr('New request');
+      s.goToDesk('manager', { state: 'thinking' });
+      mark('manager');
+      s.patch('manager', { task: p });
+      s.say('manager', p, 5000);
+      s.log('manager', tr('Request: {p}', { p }));
+      break;
+    }
+    case 'SubagentStart': {
+      if (e.agent_type) { startSub(norm(e.agent_type), S().agents[norm(e.agent_type)]?.task || tr('Task')); mark(norm(e.agent_type)); }
+      break;
+    }
+    case 'PreToolUse': {
+      if (SPAWN_TOOLS.has(tool)) {
+        const agent = norm(input.subagent_type) || 'general-purpose';
+        running.push({ id: e.tool_use_id, agent, session: e.session_id });
+        const task = short(str(input.description) || str(input.prompt), 50) || tr('Task');
+        s.say(norm(e.agent_type) || 'manager', `${personName(agent)}, ${task}`, 4000);
+        s.log(norm(e.agent_type) || 'manager', tr('→ handed to {agent}: {task}', { agent: personName(agent), task }));
+        startSub(agent, task);
+        mark(agent);
+        mark(norm(e.agent_type) || 'manager');
+        break;
+      }
+      const who = actorOf(e);
+      s.ensureAgent(who);
+      mark(who);
+      const what = describe(tool, input);
+      const a = S().agents[who];
+      S().patch(who, { activeAt: Date.now() });
+      if (a.state === 'idle' && !a.down) S().goToDesk(who, { state: 'working' });
+      else S().setState(who, 'working');
+      if (!S().isPanicking(who)) S().say(who, what, 2500);
+      S().log(who, what);
+      break;
+    }
+    case 'PostToolUse': {
+      if (SPAWN_TOOLS.has(tool)) {
+        const idx = running.findIndex((r) => r.id && r.id === e.tool_use_id);
+        if (e.async) {
+          // launched in the background: it keeps working and ends with SubagentStop
+          if (idx >= 0) running[idx].async = true;
+          break;
+        }
+        const last = idx >= 0 ? null : lastOf(e);
+        const r = idx >= 0 ? running.splice(idx, 1)[0] : last ? running.splice(running.indexOf(last), 1)[0] : null;
+        if (r) finishSub(r.agent);
+        s.setState(norm(e.agent_type) || 'manager', 'thinking');
+      } else if (e.stderr) {
+        const who = actorOf(e);
+        const sev = isLevel(e.stderr_severity) ? e.stderr_severity : fromLegacy(e.stderr_level ?? 'warn');
+        if (sev === 'info') s.log(who, `stderr: ${short(e.stderr, 120)}`, 'info', 'stderr');
+        else s.alert(who, sev, short(e.stderr, 90), 'stderr');
+      }
+      break;
+    }
+    case 'PostToolUseFailure': {
+      // a sub-agent that failed or was interrupted (Esc) is no longer running: forget it first,
+      // or later main-thread tool calls would be credited to it
+      const idx = SPAWN_TOOLS.has(tool) ? running.findIndex((r) => r.id && r.id === e.tool_use_id) : -1;
+      const r = idx >= 0 ? running.splice(idx, 1)[0] : null;
+      if (e.is_interrupt) { if (r) finishSub(r.agent); break; }
+      const who = actorOf(e);
+      const sev = isLevel(e.severity) ? e.severity : (tool === 'Bash' ? 'major' : 'moderate');
+      s.alert(who, sev, tr('{tool} failed: {err}', { tool, err: short(firstLine(e.error), 80) }), tool);
+      if (r) S().alert(r.agent, 'major', tr('Sub-agent ended with an error'), tool);
+      break;
+    }
+    case 'SubagentStop': {
+      const who = norm(e.agent_type) || lastOf(e)?.agent;
+      // a background sub-agent finishes here (a foreground one finishes at its PostToolUse)
+      const idx = running.findIndex((r) => r.async && r.agent === who && sameSession(e)(r));
+      if (idx >= 0) { running.splice(idx, 1); finishSub(who); }
+      else if (who) s.log(who, tr('Sub-agent stopped'));
+      break;
+    }
+    case 'Stop': {
+      s.setState('manager', 'idle');
+      s.patch('manager', { task: '' });
+      s.say('manager', tr('Answer ready ✓'), 3000, 'ok');
+      s.log('manager', tr('Answer ready'));
+      break;
+    }
+    case 'StopFailure': {
+      s.alert('manager', isLevel(e.severity) ? e.severity : 'major', tr('Answer failed: {err}', { err: short(firstLine(e.error), 70) || tr('API error') }), 'Claude');
+      break;
+    }
+    default: break;
+  }
+}
+
+// Recent log lines sent with a Snapshot: show them in the feed, unless they are there already
+// (after a reconnect most of them are). Shown as log lines only: an old error does not panic again.
+function replayLogs(logs) {
+  if (!Array.isArray(logs)) return;
+  for (const l of logs.slice(-15)) {
+    if (!l || typeof l !== 'object') continue;
+    const id = norm(l.agent) || 'devops';
+    const sev = isLevel(l.severity) ? l.severity : fromLegacy(l.level);
+    const text = sev === 'info' ? str(l.text) : short(l.text, 110);
+    if (!text) continue;
+    const key = str(l.key) || null;
+    const count = num(l.count);
+    const source = str(l.source);
+    const feed = S().feed;
+    const seen = key
+      ? feed.some((f) => f.key === key && (f.count ?? 1) >= (count ?? 1))
+      : feed.some((f) => f.agent === id && f.text === text && f.source === source);
+    if (seen) continue;
+    S().ensureAgent(id);
+    S().log(id, text, sev, source, { key, count });
+  }
+}
+
+// ---------- connection ----------
+let es = null;
+let gen = 0; // bumped by stopLive: a pending connect or retry of an older session gives up
+let retryTimer = null;
+let retries = 0;
+let opened = false; // connected at least once in this session → errors mean "reconnecting"
+let snapKey = null; // server|project of the first Snapshot in this session
+
+// Has a Snapshot arrived in this live session? (then the team must only be merged, not replaced)
+export const hadSnapshot = () => snapKey !== null;
+
+export async function startLive() {
+  stopLive();
+  const my = ++gen;
+  S().setConn('connecting');
+  await connect(my);
+}
+
+async function connect(my) {
+  const url = await resolveServer();
+  if (my !== gen || S().mode !== 'live') return;
+  const src = new EventSource(`${url}/events`);
+  es = src;
+  src.onopen = () => { if (my !== gen) return; opened = true; retries = 0; S().setConn('on'); };
+  src.onerror = () => {
+    if (my !== gen) return;
+    S().setConn(opened ? 'reconnecting' : 'error');
+    // CONNECTING: the browser retries by itself. CLOSED (2): it gave up, so retry here with a
+    // growing delay, looking for the server again (it may have restarted on another port).
+    if (src.readyState !== 2) return;
+    src.close();
+    if (es === src) es = null;
+    const delay = Math.min(30_000, 1000 * 2 ** retries++);
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => { if (my === gen) { resetServer(); connect(my); } }, delay);
+  };
+  src.onmessage = (m) => {
+    if (my !== gen) return;
+    try { handleEvent(JSON.parse(m.data)); } catch (err) { console.warn(err); }
+  };
+}
+
+export function stopLive() {
+  gen++;
+  clearTimeout(retryTimer);
+  retryTimer = null;
+  if (es) { es.close(); es = null; }
+  running = [];
+  opened = false;
+  retries = 0;
+  snapKey = null;
+  S().setConn('off');
+}

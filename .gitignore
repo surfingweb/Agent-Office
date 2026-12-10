@@ -1,0 +1,17 @@
+node_modules
+app/node_modules
+.DS_Store
+*.log
+
+# premium office: licensed models are built on each user's machine, never committed
+premium-app/public/
+*.fbx
+assets-src/
+*.glb
+*.gltf
+*.zip
+PolygonOffice_*
+POLYGON_Office*
+
+# stale build folder; the UI builds into plugin/ui
+app/dist/
