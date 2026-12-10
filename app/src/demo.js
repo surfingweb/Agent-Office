@@ -14,7 +14,10 @@ export const DEMO = [
   { hook: 'PreToolUse', tool: 'Read', agent_type: 'backend', input: { file_path: 'src/server/routes.ts' } },
   { hook: 'PreToolUse', tool: 'Agent', tool_use_id: 'demo2', input: { subagent_type: 'frontend', description: tr('Login form') } },
   { hook: 'PreToolUse', tool: 'Edit', agent_type: 'backend', input: { file_path: 'src/server/auth.ts' } },
+  // Claude's order: the tool call, then (after about 6 s) the permission prompt, then the tool runs
   { hook: 'PreToolUse', tool: 'Write', agent_type: 'frontend', input: { file_path: 'src/pages/Login.tsx' } },
+  { hook: 'Notification', notification_type: 'permission_prompt', message: tr('Claude needs your permission to use Write') },
+  { hook: 'PostToolUse', tool: 'Write', agent_type: 'frontend', input: { file_path: 'src/pages/Login.tsx' } },
   { hook: 'PostToolUseFailure', tool: 'Bash', agent_type: 'backend', input: { command: 'npm test' }, error: 'Exit code 1\nError: Cannot find module \'express\'' },
   { hook: 'Log', agent: 'backend', source: 'demo-api-1', kind: 'docker', level: 'error', text: 'FATAL: database connection lost' },
   { ...SVC, state: 'down', detail: 'Exited (1) 1 second ago' },
@@ -40,7 +43,8 @@ export async function runDemo({ gap = 1800, downGap = 7000 } = {}) {
     for (const ev of DEMO) {
       if (!live()) break;
       handleEvent(ev);
-      await new Promise((r) => setTimeout(r, ev.hook === 'Service' && ev.state === 'down' ? downGap : gap));
+      const slow = (ev.hook === 'Service' && ev.state === 'down') || ev.hook === 'Notification';
+      await new Promise((r) => setTimeout(r, slow ? downGap : gap));
     }
   } finally {
     if (my === token) {

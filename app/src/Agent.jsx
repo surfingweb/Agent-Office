@@ -4,7 +4,7 @@ import { Html } from '@react-three/drei';
 import { useOffice, positions } from './store.js';
 import Person, { lookFor } from './Person.jsx';
 import { SEV, visibleSev, rank, maxSev } from './severity.js';
-import { STATE_LABEL } from './i18n.js';
+import { STATE_LABEL, tr } from './i18n.js';
 import { reducedMotion } from './motion.js';
 
 const SPEED = 2.6; // cells/second
@@ -16,11 +16,15 @@ function shownSev(a, settings) {
   return visibleSev(raw, settings) ?? ((a.state === 'panic' || a.down) ? 'major' : null);
 }
 const sevColorOf = (vis) => (vis ? (SEV[vis].glow ?? SEV[vis].fill) : '#ff2d3a');
+export const NEEDS_COLOR = '#f5b83d';
+// approval or a question: a person must act. 'input' (your turn) is shown only on the label.
+export const needsYou = (a) => !!a?.needs && a.needs.kind !== 'input';
 
 export default function Agent({ id }) {
   const a = useOffice((s) => s.agents[id]);
   const selected = useOffice((s) => s.selected === id);
   const select = useOffice((s) => s.select);
+  const inspect = useOffice((s) => s.inspect);
   const codexSeen = useOffice((s) => s.codexSeen);
   const arrived = useOffice((s) => s.arrived);
   const L = useOffice((s) => s.layout);
@@ -28,7 +32,8 @@ export default function Agent({ id }) {
   const cinema = useOffice((s) => s.cinema);
   const settings = useOffice((s) => s.settings);
   const vis = shownSev(a, settings);
-  const sevColor = sevColorOf(vis);
+  const asking = needsYou(a);
+  const sevColor = vis || !asking ? sevColorOf(vis) : NEEDS_COLOR;
   const sevRank = vis ? rank(vis) : 0;
 
   const root = useRef();
@@ -91,12 +96,17 @@ export default function Agent({ id }) {
     pose.current.mode = mode;
     pose.current.moving = moving;
     pose.current.still = still;
+    pose.current.hand = asking && !panic && !moving;
 
     // ring: the higher the severity, the faster it pulses (its colour comes from the JSX prop)
     if (ring.current) {
-      ring.current.visible = sevRank > 0 || panic || down;
-      const speed = [0, 2, 4, 8, 14][sevRank] || 8;
-      if (still) {
+      ring.current.visible = sevRank > 0 || panic || down || asking;
+      const speed = [0, 2, 4, 8, 14][sevRank] || (asking ? 3 : 8);
+      if (asking && !sevRank && !panic && !down) {
+        // waiting for you: a calm amber breathing ring
+        ring.current.material.opacity = still ? 0.75 : 0.55 + 0.3 * Math.sin(t * speed);
+        ring.current.scale.setScalar(still ? 1 : 1 + 0.06 * Math.sin(t * speed));
+      } else if (still) {
         ring.current.material.opacity = panic ? 0.85 : 0.6;
         ring.current.scale.setScalar(panic ? 1.15 : sevRank >= 3 ? 1 : 0.85);
       } else {
@@ -109,10 +119,10 @@ export default function Agent({ id }) {
   if (!a) return null;
   const showBubble = a.bubble && a.bubbleUntil > Date.now();
   const bad = a.state === 'panic' || a.state === 'down';
-  const tagClass = bad ? `bad ${vis ? `sev-${vis}` : ''}` : vis ? `flag sev-${vis}` : '';
+  const tagClass = bad ? `bad ${vis ? `sev-${vis}` : ''}` : vis ? `flag sev-${vis}` : asking ? 'needs' : '';
 
   return (
-    <group ref={root} onClick={(e) => { e.stopPropagation(); select(id); }}>
+    <group ref={root} onClick={(e) => { e.stopPropagation(); if (selected) select(id); else inspect(id); }}>
       <mesh ref={ring} rotation-x={-Math.PI / 2} position-y={0.025} visible={false}>
         <ringGeometry args={[0.5, 0.72, 48]} />
         <meshBasicMaterial color={sevColor} transparent opacity={0.8} depthWrite={false} toneMapped={false} />
@@ -133,7 +143,9 @@ export default function Agent({ id }) {
             {a.name}
             {a.title && <span className="tag-role">{a.title}</span>}
             {codexSeen && a.source && <span className={`tag-src ${a.source}`}>{a.source === 'codex' ? 'CODEX' : 'CLAUDE'}</span>}
-            <span className="tag-state">· {STATE_LABEL(a.state)}</span>
+            {a.needs
+              ? <span className={`tag-needs ${a.needs.kind}`}>· {a.needs.kind === 'input' ? tr('your turn') : a.needs.kind === 'question' ? tr('has a question') : tr('needs your OK')}</span>
+              : <span className="tag-state">· {STATE_LABEL(a.state)}</span>}
             {a.errors > 0 && <span className="tag-err">{a.errors}</span>}
           </div>
         </div>

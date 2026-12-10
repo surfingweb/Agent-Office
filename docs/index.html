@@ -232,6 +232,24 @@ footer a { color: #fff; }
   </section>
 
   <section>
+    <div class="wrap">
+      <h2 class="s"><span>Know when Claude is waiting for you</span></h2>
+      <p><span>When Claude needs your OK for a tool or asks you a question, that agent raises a hand under an amber ring, the panel lists who is waiting and the browser tab reads <em>(1) Waiting for you</em>. Turn on desktop alerts in Settings to be told while the office is in the background. Answer in your Claude terminal as usual; the hand goes down with the agent's next step.</span></p>
+      <p><span>Click any agent, in the office or in the panel, and the camera glides over while the panel shows their task, the tools they called, the files they touched and their recent activity. The event feed has search, filters and a pause button.</span></p>
+      <ul class="keys">
+        <li><kbd>1</kbd>–<kbd>9</kbd> <span>jump to a room</span></li>
+        <li><kbd>0</kbd> <span>overview</span></li>
+        <li><kbd>[</kbd><kbd>]</kbd> <span>previous / next agent</span></li>
+        <li><kbd>F</kbd> <span>follow</span></li>
+        <li><kbd>/</kbd> <span>search events</span></li>
+        <li><kbd>H</kbd> <span>hide the panel</span></li>
+        <li><kbd>N</kbd> <span>day / night</span></li>
+        <li><kbd>?</kbd> <span>all shortcuts</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
     <div class="wrap split">
       <div>
         <h2 class="s"><span>Your project decides the rooms</span></h2>
@@ -241,7 +259,7 @@ footer a { color: #fff; }
           <li><div><h3><span>The building grows</span></h3><p><span>Each new role gets its own room, furnished for the job: a device lab for Flutter, a server rack for DevOps, a bug board for QA. The new hire walks in through the front door.</span></p></div></li>
         </ol>
       </div>
-      <div class="shot"><img src="flutter-room.png" alt="Inside the Flutter room in boss mode: a table of phones and tablets and a large phone display, with a prompt to open the Flutter agent's monitor." width="1440" height="880"></div>
+      <div class="shot"><img src="flutter-room.png" alt="Inside the Flutter room in boss mode: the boss stands behind the Flutter agent at their desk, with a prompt to open the agent's monitor." width="1440" height="880"></div>
     </div>
   </section>
 
@@ -276,13 +294,13 @@ footer a { color: #fff; }
         <tr><td><span class="chip"><i style="background:#7F1D1D"></i><span>Critical</span></span></td><td><span>FATAL, PANIC, CRITICAL, OOMKilled, segfault, a container that exits with an error or restarts 3+ times in 3 minutes, database auth errors, <code>ECONNREFUSED</code> to a database</span></td></tr>
       </table>
       <p style="margin-top:22px"><span>The same line seen 5 times within 2 minutes is grouped into one entry with a counter and raised one level. When it stops for 2 minutes the level steps down and the agent goes back to work.</span></p>
-      <h3 style="margin-top:36px"><span>Settings in the panel (Errors)</span></h3>
+      <h3 style="margin-top:36px"><span>Settings in the panel (the gear)</span></h3>
       <table>
         <tr><th><span>Setting</span></th><th><span>Options</span></th><th><span>Default</span></th></tr>
         <tr><td><span>Panic threshold</span></td><td><span>Minor · Moderate · Major · Critical — red light, siren, lounge</span></td><td><span>Major</span></td></tr>
         <tr><td><span>Colour mode</span></td><td><span>By status (yellow → orange → red → blood red) · Red only</span></td><td><span>By status</span></td></tr>
         <tr><td><span>Sound</span></td><td><span>Off · Major · Critical</span></td><td><span>Critical</span></td></tr>
-        <tr><td><span>Events feed</span></td><td><span>All · Minor+ · Moderate+ · Major+</span></td><td><span>All</span></td></tr>
+        <tr><td><span>Events feed (Events tab)</span></td><td><span>All · Minor+ · Moderate+ · Major+</span></td><td><span>All</span></td></tr>
       </table>
       <p style="margin-top:18px"><span>Your choice is saved in this browser. Project defaults and extra rules go in <code>.agent-office.json</code> under <code>severity</code> — see the reference below.</span></p>
     </div>

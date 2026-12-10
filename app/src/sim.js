@@ -81,8 +81,18 @@ export function startSim() {
         if (!alive()) return;
         if (busy(id)) { await settle(id); continue; }
         const act = pick(w.acts);
+        const [tool, ...rest] = act.split(' ');
+        const arg = rest.join(' ');
+        // now and then a step waits for the user's OK, as Claude does with a permission prompt
+        if (Math.random() < 0.07 && !Object.values(S().agents).some((x) => x.needs)) {
+          S().setNeeds(id, { kind: 'approval', text: tr('Allow {act}?', { act }) });
+          await wait(rand(6000, 9000));
+          if (!alive()) return; // the mode changed: this agent is not ours any more
+          S().clearNeeds(id);
+        }
+        S().noteTool(id, tool, /[./]/.test(arg) && !/\s/.test(arg) ? { file_path: arg } : {});
         S().log(id, act);
-        if (Math.random() < 0.35) S().say(id, act.split(' ')[0] + '…', 1800);
+        if (Math.random() < 0.35) S().say(id, tool + '…', 1800);
       }
       if (!alive()) return;
       if (busy(id)) continue;

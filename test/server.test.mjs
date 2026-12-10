@@ -165,6 +165,26 @@ test('two projects get two offices, and each hook event lands only in its own of
   } finally { a.close(); b.close(); }
 });
 
+test('a Notification reaches the browser with its message and type', async () => {
+  const a = sse(srvA.port);
+  try {
+    await a.ready();
+    const payload = JSON.stringify({
+      hook_event_name: 'Notification', session_id: 's', cwd: A,
+      message: 'Claude needs your permission to use Bash', title: 'Permission', notification_type: 'permission_prompt', transcript_path: '/secret/path.jsonl',
+    });
+    const h = await runNode('hook.mjs', [], envFor({ CLAUDE_PROJECT_DIR: A }), payload);
+    assert.equal(h.code, 0);
+    assert.equal(h.out ?? '', '', 'the hook prints nothing (it must never answer the prompt)');
+    await waitFor(() => a.got.some((e) => e.hook === 'Notification'));
+    const n = a.got.find((e) => e.hook === 'Notification');
+    assert.equal(n.message, 'Claude needs your permission to use Bash');
+    assert.equal(n.notification_type, 'permission_prompt');
+    assert.equal(n.title, 'Permission');
+    assert.equal(n.transcript_path, undefined, 'only the listed fields are forwarded');
+  } finally { a.close(); }
+});
+
 test('an event tagged with another project is dropped', async () => {
   const a = sse(srvA.port);
   try {

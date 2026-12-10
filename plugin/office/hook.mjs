@@ -68,6 +68,10 @@ process.stdin.on('end', async () => {
       agent_type: e.agent_type,
       error: trim(e.error, 300),
       is_interrupt: e.is_interrupt,
+      // Notification: Claude is waiting for you (approval, a question, or your next message)
+      message: hook === 'Notification' ? trim(e.message, 200) : undefined,
+      title: hook === 'Notification' ? trim(e.title, 80) : undefined,
+      notification_type: hook === 'Notification' && typeof e.notification_type === 'string' ? e.notification_type.slice(0, 40) : undefined,
       stderr: e.tool_name === 'Bash' ? bashTrouble(e.tool_response) : undefined,
       cwd: e.cwd,
       // a background sub-agent (Task/Agent tool) returns at once; it really ends later with SubagentStop

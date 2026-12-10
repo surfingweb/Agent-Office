@@ -54,7 +54,7 @@ const norm = (n) => { n = str(n); return n ? n.split(':').pop() : ''; };
 // Hook events come from outside: give the fields the handlers read a safe type, so one odd
 // event (a number as a prompt, an object as a name) cannot break a render later.
 const TEXT_FIELDS = ['hook', 'hook_event_name', 'tool', 'tool_name', 'prompt', 'text', 'name', 'detail', 'error', 'stderr',
-  'agent', 'agent_type', 'session_id', 'tool_use_id', 'source', 'key', 'project'];
+  'agent', 'agent_type', 'session_id', 'tool_use_id', 'source', 'key', 'project', 'message', 'title', 'notification_type'];
 function cleanEvent(raw) {
   const e = { ...raw };
   for (const k of TEXT_FIELDS) if (k in e) e[k] = str(e[k]);
@@ -70,6 +70,35 @@ const sameSession = (e) => (r) => !e.session_id || !r.session || r.session === e
 const lastOf = (e, list = running) => list.filter(sameSession(e)).at(-1);
 // a background sub-agent always sends agent_type; the fallback is only for foreground ones
 const actorOf = (e) => norm(e.agent_type) || lastOf(e, running.filter((r) => !r.async))?.agent || 'manager';
+
+// Claude's Notification types that mean "a person must act now". idle_prompt is the quiet
+// "your turn" (about a minute after an answer); every other type is only logged.
+export const NEEDS_KIND = {
+  permission_prompt: 'approval',
+  elicitation_dialog: 'question',
+  elicitation_url_dialog: 'question',
+  agent_needs_input: 'question',
+  idle_prompt: 'input',
+};
+const NEEDS_DONE = new Set(['elicitation_complete', 'elicitation_response']);
+// events that end any wait in their session, whoever was waiting
+const SESSION_RESET = new Set(['UserPromptSubmit', 'Stop', 'StopFailure', 'SessionStart', 'SessionEnd']);
+// events that show one agent is moving again (its own wait is over)
+const ACTOR_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStop']);
+
+function clearWaits(e, hook) {
+  const agents = S().agents;
+  const sameSess = (a) => !e.session_id || !a.needs.session || a.needs.session === e.session_id;
+  if (SESSION_RESET.has(hook)) {
+    for (const a of Object.values(agents)) if (a.needs && sameSess(a)) S().clearNeeds(a.id);
+    return;
+  }
+  if (!ACTOR_EVENTS.has(hook)) return;
+  // the agent this event belongs to (a sub-agent spawn is the caller's own tool call)
+  const who = hook === 'SubagentStop' ? (norm(e.agent_type) || lastOf(e)?.agent) : actorOf(e);
+  const a = who && agents[who];
+  if (a?.needs && sameSess(a)) S().clearNeeds(who);
+}
 
 function startSub(agent, task) {
   const s = S();
@@ -106,7 +135,22 @@ export function handleEvent(raw) {
   if (src === 'codex' && !useOffice.getState().codexSeen) useOffice.setState({ codexSeen: true });
   const mark = (id) => { const a = id && S().agents[id]; if (a && a.source !== src) S().patch(id, { source: src }); };
 
+  if (hook !== 'Notification') clearWaits(e, hook);
+
   switch (hook) {
+    case 'Notification': {
+      const type = e.notification_type;
+      const who = actorOf(e);
+      const text = short(e.message || e.title, 120);
+      if (NEEDS_DONE.has(type)) { const a = S().agents[who]; if (a?.needs?.kind === 'question') s.clearNeeds(who); break; }
+      const kind = NEEDS_KIND[type]
+        // older Claude versions send no type: a permission message still counts
+        ?? (!type && /permission/i.test(text) ? 'approval' : null);
+      if (!kind) { if (text) { s.ensureAgent(who); s.log(who, text, 'info', 'Claude'); } break; }
+      mark(who);
+      s.setNeeds(who, { kind, text, session: e.session_id });
+      break;
+    }
     case 'Team': {
       if (Array.isArray(e.team)) s.setTeam(e.team);
       break;
@@ -184,6 +228,7 @@ export function handleEvent(raw) {
       s.ensureAgent(who);
       mark(who);
       const what = describe(tool, input);
+      S().noteTool(who, tool, input);
       const a = S().agents[who];
       S().patch(who, { activeAt: Date.now() });
       if (a.state === 'idle' && !a.down) S().goToDesk(who, { state: 'working' });

@@ -268,3 +268,13 @@ function furnishWork(kind, x0, T, add, plant, windows, id) {
   }
   for (const [type, x, extra] of wallItems) add(type, [], { at: [x, 0], room: id, ...extra });
 }
+
+// Rooms in jump-key order (keys 1–9): manager, then the team's rooms, then lounge and meeting room.
+export function jumpRooms(L) {
+  const rooms = L?.rooms ?? [];
+  const by = (id) => rooms.find((r) => r.id === id);
+  return [by('manager'), ...rooms.filter((r) => r.role), by('lounge'), by('meeting')].filter(Boolean).slice(0, 9);
+}
+
+// Centre of a room in world coordinates
+export const roomCenter = (L, r) => [(r.x[0] + r.x[1]) / 2 + L.ox, (r.z[0] + r.z[1]) / 2 + L.oz];

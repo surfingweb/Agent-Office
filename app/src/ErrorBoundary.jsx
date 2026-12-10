@@ -22,7 +22,7 @@ export default class ErrorBoundary extends Component {
     return (
       <div className={`crash ${this.props.className ?? ''}`} role="alert">
         <span>{tr('Something went wrong')} —</span>
-        <button type="button" className="link" onClick={() => window.location.reload()}>{tr('reload')}</button>
+        <button type="button" className="chip-btn" onClick={() => window.location.reload()}>{tr('reload')}</button>
       </div>
     );
   }

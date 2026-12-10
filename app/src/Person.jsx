@@ -145,7 +145,7 @@ export default function Person({ color, look, pose, tie = false, boss = false })
   useFrame(() => {
     if (!body.current) return;
     const t = performance.now() / 1000;
-    const { mode = 'idle', moving = false, run = false, still = false } = pose.current || {};
+    const { mode = 'idle', moving = false, run = false, still = false, hand = false } = pose.current || {};
     const f = run ? 14 : 10;
     const swing = moving ? Math.sin(t * f) * (run ? 0.85 : 0.6) : 0;
     const panic = mode === 'panic';
@@ -190,7 +190,12 @@ export default function Person({ color, look, pose, tie = false, boss = false })
       armL.current.rotation.x = -swing;
       armR.current.rotation.x = swing;
     }
-    head.current.rotation.x = mode === 'talking' ? Math.sin(t * 6) * 0.12 : down ? 0.45 : mode === 'working' ? 0.12 : 0;
+    // waiting for the user: the right hand goes up and stays there (a slow sway unless motion is reduced)
+    if (hand && !down) {
+      armR.current.rotation.x = Math.PI - 0.12 + (still ? 0 : Math.sin(t * 2.4) * 0.08);
+      armR.current.rotation.z = -0.5; // out to the side, clear of the head
+    }
+    head.current.rotation.x = mode === 'talking' ? Math.sin(t * 6) * 0.12 : down ? 0.45 : mode === 'working' ? 0.12 : hand ? -0.12 : 0;
     head.current.rotation.z = mode === 'thinking' ? Math.sin(t * 1.5) * 0.15 : down ? Math.sin(t * 0.8) * 0.1 : 0;
     head.current.rotation.y = mode === 'idle' && !moving ? Math.sin(t * 0.5) * 0.25 : 0;
   });

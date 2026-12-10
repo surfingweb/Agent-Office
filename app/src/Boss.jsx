@@ -10,6 +10,7 @@ import { termClass } from './severity.js';
 import Person from './Person.jsx';
 import { overviewPose } from './Look.jsx';
 import { tr, STATE_LABEL } from './i18n.js';
+import { keyAction, runAction } from './keys.js';
 
 const WALK = 3.2;
 const RUN = 5.6;
@@ -61,13 +62,17 @@ export function BossController() {
     const down = (e) => {
       // leave browser/OS shortcuts (Cmd+C, Ctrl+B…) and typing alone; macOS also drops the keyup
       // of keys pressed with Cmd held, so they must never be recorded as held
+      if (typing(e) && e.key === 'Escape') { e.target.blur?.(); return; }
       if (typing(e) || e.metaKey || e.ctrlKey || e.altKey || typeof e.key !== 'string') return;
       const k = e.key.toLowerCase();
       keys[k] = true;
       const s = useOffice.getState();
-      if (k === 'b' && !s.boss) { s.setBoss(true); return; }
-      if (k === 'c' && !s.boss) { s.setCinema(!s.cinema); return; }
-      if (!s.boss) return;
+      if (!s.boss) {
+        // everything outside boss mode: see keys.js
+        const act = keyAction(k, s);
+        if (act) { e.preventDefault(); runAction(act); }
+        return;
+      }
       if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
       if (k === 'e' && s.nearScreen) s.setScreenOpen(!s.screenOpen);
       if (k === 'escape') { if (s.screenOpen) s.setScreenOpen(false); else s.setBoss(false); }

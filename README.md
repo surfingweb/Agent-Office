@@ -25,13 +25,16 @@ Watch them work, see your containers fail, walk in and read their screens.
 - **Your project decides the team.** `/agent-office:setup` reads the repository and creates one agent per area — Flutter, backend, DevOps, QA… The building grows a furnished room for each one.
 - **Errors have a severity.** Every log line, failed tool call and container state is graded *minor*, *moderate*, *major* or *critical*. Agents, desks, monitors and lists take that colour, and from the level you choose the agent panics — red alarm light, siren on the server rack, a trip to the lounge. A line that repeats is grouped into one entry with a counter and raised one level.
 - **Stopped containers send agents to the lounge.** When a Docker container exits, crash-loops or turns unhealthy, its agent sits on the sofa until the service is back.
+- **It tells you when Claude is waiting.** When Claude needs your OK for a tool or asks you a question, that agent raises a hand under an amber ring, the panel shows who is waiting and the browser tab says *(1) Waiting for you*. Turn on desktop alerts in Settings to get a system notification when the office is in the background.
+- **Click anyone to see their work.** The camera glides to the agent and the panel shows their task, the tools they called, the files they touched and their recent activity. Press <kbd>F</kbd> to keep the camera on them.
+- **A panel that stays out of the way.** Team, Events and Services tabs; the event feed has search, filters by agent and level, and a pause button. Press <kbd>H</kbd> to hide the panel and <kbd>?</kbd> for every shortcut.
 - **Boss mode.** Press <kbd>B</kbd>, walk through the office in third person, stand at a desk and press <kbd>E</kbd> to read that agent's terminal.
 - **Claude Code and Codex in one office.** Run both on the same project and each agent wears a **CLAUDE** or **CODEX** tag, so you see which tool is doing what.
 - **Day and night.** One click switches the office between a sunny day and a lamp-lit night.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/severity.png" alt="Agents coloured by error severity, with the Errors settings open"><br><sub>Error severity: settings and colours by level</sub></td>
+<td width="50%"><img src="docs/severity.png" alt="Agents coloured by error severity, with the Settings panel open"><br><sub>Error severity: settings and colours by level</sub></td>
 <td width="50%"><img src="docs/terminal.png" alt="Boss mode with an agent's terminal open"><br><sub>Boss mode: reading the backend agent's terminal</sub></td>
 </tr>
 <tr>
@@ -77,7 +80,7 @@ cd Agent-Office
 node plugin/office/ctl.mjs start
 ```
 
-Open `http://127.0.0.1:4777`. **Simulation** mode runs a pretend team with staged errors and container crashes. Type `flutter` into the "+ teammate" field to watch a new room being built. Stop it with `node plugin/office/ctl.mjs stop`.
+Open `http://127.0.0.1:4777`. The office opens in **Live** mode and waits for Claude; switch the panel to **Simulation** for a pretend team with staged errors and container crashes (or open `http://127.0.0.1:4777/?mode=sim`). In Simulation, type `flutter` into **Settings → Add a teammate** to watch a new room being built. Stop it with `node plugin/office/ctl.mjs stop`.
 
 ## Use with Codex CLI
 
@@ -88,7 +91,7 @@ codex plugin marketplace add surfingweb/Agent-Office
 codex plugin add agent-office@agent-office
 ```
 
-Then start `codex` in your project and open `/hooks` once: Codex skips plugin hooks until you review and trust them. The office server starts with the next session. Open `http://127.0.0.1:4777` and switch the panel to **Live**.
+Then start `codex` in your project and open `/hooks` once: Codex skips plugin hooks until you review and trust them. The office server starts with the next session. Open `http://127.0.0.1:4777`; the office opens in **Live** mode.
 
 - Shell commands and file edits appear as speech bubbles. When a command's last lines contain an error (`Error:`, `FAILED`, a stack trace…), the agent panics.
 - Sub-agents walk to their desks with the task they were given and back to the lounge when they finish. Custom agents in `.codex/agents/*.toml` get their own rooms, just like `.claude/agents/*.md`; sub-agents without a role use the **helper** room.
@@ -107,7 +110,24 @@ Then start `codex` in your project and open `/hooks` once: Codex skips plugin ho
 | `/agent-office:office-watch <agent> <command…>` | Runs a command and streams its output to an agent |
 | `/agent-office:office-stop` | Stops this project's office (`--all` stops every office) |
 | `/agent-office:premium <pack folder>` | Builds the premium office from your own Synty POLYGON Office pack (see below) |
-| <kbd>C</kbd> in the office | Cinema camera: drifts around and flies to whoever is busy |
+
+## Keyboard shortcuts
+
+Press <kbd>?</kbd> in the office for this list. Shortcuts are off while you type in a field and in boss mode, which has its own keys.
+
+| Key | Action |
+|---|---|
+| <kbd>1</kbd> – <kbd>9</kbd> | Jump to a room: 1 is the manager, then the team's rooms, then the lounge and the meeting room |
+| <kbd>0</kbd> | Back to the overview |
+| <kbd>[</kbd> <kbd>]</kbd> | Previous / next agent |
+| <kbd>F</kbd> | Follow the selected agent with the camera |
+| <kbd>/</kbd> | Search the events |
+| <kbd>H</kbd> | Hide or show the panel |
+| <kbd>N</kbd> | Day / night |
+| <kbd>M</kbd> | Mute alarms |
+| <kbd>C</kbd> | Cinema camera: drifts around and flies to whoever is busy |
+| <kbd>B</kbd> | Boss mode (below) |
+| <kbd>Esc</kbd> | Close a popup, then stop following, then deselect |
 
 ## Premium office
 
@@ -140,7 +160,7 @@ Every desk's monitor shows its agent's latest log lines and turns red when the a
 
 ### Claude Code
 
-Hooks report prompts, tool calls and sub-agents: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure`, `SessionEnd`. The hook script waits at most about a second and always exits successfully, so Claude is never slowed down — even when the office is closed.
+Hooks report prompts, tool calls and sub-agents: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure`, `SessionEnd`, `Notification`. `Notification` is how the office knows Claude is waiting for you: a permission prompt or a question raises a hand, the quieter "waiting for your next message" only shows on the agent's label, and any other notification is just logged. The hook only reads these events and never answers a prompt. The hook script waits at most about a second and always exits successfully, so Claude is never slowed down — even when the office is closed.
 
 ### Codex CLI
 
@@ -193,14 +213,14 @@ The server grades every line before the office sees it. The rules are in `plugin
 
 ### Settings
 
-Open **Errors** in the office panel:
+Open **Settings** (the gear in the office panel):
 
 | Setting | Options | Default |
 |---|---|---|
 | Panic threshold | Minor · Moderate · Major · Critical — from this level the agent panics: red light, siren, lounge | Major |
 | Colour mode | **By status** — bubbles, desk lamp, monitor, Services and Events in the level's colour · **Red only** — like before: red from the threshold, nothing below | By status |
 | Sound | Off · Major · Critical | Critical |
-| Events feed | All · Minor+ · Moderate+ · Major+ — hide lower levels | All |
+| Events feed (in the **Events** tab) | All · Minor+ · Moderate+ · Major+ — hide lower levels | All |
 
 Your choice is saved in this browser. A project can set its own defaults and rules in `.agent-office.json`:
 
@@ -252,7 +272,7 @@ The team comes from `team` in this file, otherwise from your project's `.claude/
 
 ### Day and night
 
-Pick **Day** or **Night** in the panel; the office remembers your choice. The office never looks up your location and makes no requests to outside services (apart from loading its fonts).
+Pick **Day** or **Night** in Settings or press <kbd>N</kbd>; the office remembers your choice. The office never looks up your location and makes no requests to outside services (apart from loading its fonts).
 
 ## Troubleshooting
 

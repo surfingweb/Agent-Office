@@ -75,6 +75,9 @@ function makeAgent(def, L, index, inLounge) {
     dest: atDesk ? 'desk' : 'lounge', // where the agent is, or is walking to: 'desk' | 'lounge' | 'couch' | 'spot'
     activeAt: 0, // last time live work was seen for this agent (see live.js finishSub)
     log: [], alarm: null, down: null, errors: 0, resume: null, calmState: 'idle', sev: 'info',
+    needs: null, // { kind: 'approval' | 'question' | 'input', text, at, session } — Claude is waiting for you
+    files: [], // recently touched files, newest first: { name, path, tool, time }
+    tools: {}, // tool name -> calls seen
   };
 }
 
@@ -87,18 +90,39 @@ function agentsFor(team, L, inLounge) {
 const THEME_KEY = 'agent-office-theme';
 const savedTheme = (() => { try { localStorage.removeItem('agent-office-location'); return localStorage.getItem(THEME_KEY) === 'night' ? 'night' : 'day'; } catch { return 'day'; } })();
 
+// Opened from an office server (not the Vite dev server, a file or a recording): start in Live,
+// because the server is right there. ?mode=sim or ?mode=live picks one explicitly.
+export function startModeFor(loc, replayGlobal) {
+  try {
+    const q = new URLSearchParams(loc.search);
+    const forced = q.get('mode');
+    if (forced === 'sim' || forced === 'live') return forced;
+    const served = !(loc.port === '5173' || loc.protocol === 'file:');
+    return served && !(q.get('replay') || replayGlobal) ? 'live' : 'sim';
+  } catch { return 'sim'; }
+}
+export const START_MODE = startModeFor(typeof location !== 'undefined' ? location : { search: '', protocol: 'file:' },
+  typeof window !== 'undefined' ? window.__AO_REPLAY : null);
+
+// Small UI preferences remembered in this browser
+const PREF = 'agent-office-ui';
+const loadPrefs = () => { try { return JSON.parse(localStorage.getItem(PREF) || '{}') || {}; } catch { return {}; } };
+const savePrefs = (p) => { try { localStorage.setItem(PREF, JSON.stringify({ ...loadPrefs(), ...p })); } catch {} };
+const prefs = loadPrefs();
+const TABS = ['team', 'events', 'services'];
+
 const stamp = () => new Date().toLocaleTimeString(LOCALE, { hour12: false });
 const calmTimers = {};
 const initialTeam = normTeam(DEFAULT_TEAM);
 const initialLayout = buildLayout(initialTeam);
 
 export const useOffice = create((set, get) => ({
-  mode: 'sim',
+  mode: START_MODE,
   conn: 'off',
   selected: null,
   team: initialTeam,
   layout: initialLayout,
-  agents: agentsFor(initialTeam, initialLayout, false),
+  agents: agentsFor(initialTeam, initialLayout, START_MODE === 'live'),
   feed: [],
   services: {},
   project: '',
@@ -134,7 +158,47 @@ export const useOffice = create((set, get) => ({
 
   setMode: (mode) => {
     const L = get().layout;
-    set({ mode, agents: agentsFor(get().team, L, mode === 'live'), feed: [], services: {}, issues: {}, selected: null, codexSeen: false });
+    set({ mode, agents: agentsFor(get().team, L, mode === 'live'), feed: [], services: {}, issues: {}, selected: null, follow: null, codexSeen: false });
+  },
+
+  // ---------- panel ----------
+  panelOpen: prefs.panelOpen !== false,
+  tab: TABS.includes(prefs.tab) ? prefs.tab : 'team',
+  settingsOpen: false,
+  helpOpen: false,
+  desktopAlerts: prefs.desktopAlerts === true,
+  feedQuery: '',
+  feedAgent: '', // '' = everyone
+  feedPaused: false,
+  setPanelOpen: (panelOpen) => { savePrefs({ panelOpen }); set({ panelOpen }); },
+  setTab: (tab) => { if (!TABS.includes(tab)) return; savePrefs({ tab }); set({ tab, panelOpen: true }); },
+  setSettingsOpen: (settingsOpen) => set({ settingsOpen, helpOpen: settingsOpen ? false : get().helpOpen }),
+  setHelpOpen: (helpOpen) => set({ helpOpen, settingsOpen: helpOpen ? false : get().settingsOpen }),
+  setDesktopAlerts: (desktopAlerts) => { savePrefs({ desktopAlerts }); set({ desktopAlerts }); },
+  setFeedQuery: (feedQuery) => set({ feedQuery: str(feedQuery) }),
+  setFeedAgent: (feedAgent) => set({ feedAgent: str(feedAgent) }),
+  setFeedPaused: (feedPaused) => set({ feedPaused: !!feedPaused }),
+
+  // ---------- camera ----------
+  // One request at a time for the camera director (Look.jsx): glide to an agent, a room or the
+  // overview. `nonce` makes a repeated request (same agent twice) count again.
+  camReq: null, // { kind: 'agent' | 'room' | 'overview', id?, nonce }
+  follow: null, // agent id the camera keeps following, or null
+  focusAgent: (id, { follow = false } = {}) => {
+    if (!get().agents[id]) return;
+    set((s) => ({ camReq: { kind: 'agent', id, nonce: (s.camReq?.nonce ?? 0) + 1 }, follow: follow ? id : null }));
+  },
+  focusRoom: (id) => {
+    if (!get().layout.rooms.some((r) => r.id === id)) return;
+    set((s) => ({ camReq: { kind: 'room', id, nonce: (s.camReq?.nonce ?? 0) + 1 }, follow: null }));
+  },
+  focusOverview: () => set((s) => ({ camReq: { kind: 'overview', nonce: (s.camReq?.nonce ?? 0) + 1 }, follow: null })),
+  stopFollow: () => { if (get().follow) set({ follow: null }); },
+  // pick an agent from the panel or the scene: select it and bring the camera to it
+  inspect: (id) => {
+    if (!get().agents[id]) return;
+    set({ selected: id, tab: 'team', panelOpen: true });
+    get().focusAgent(id, { follow: get().follow === id });
   },
   setConn: (conn) => set({ conn }),
   setThemeMode: (themeMode) => {
@@ -142,7 +206,7 @@ export const useOffice = create((set, get) => ({
     set({ themeMode, sky: skyFor(themeMode) });
   },
   toggleMute: () => set({ muted: !get().muted }),
-  select: (id) => set({ selected: get().selected === id ? null : id }),
+  select: (id) => set({ selected: get().selected === id ? null : id, follow: get().selected === id ? null : get().follow }),
   setBoss: (boss) => set({ boss, screenOpen: false, nearScreen: null, selected: null }),
   setBossName: (bossName) => { try { localStorage.setItem('agent-office-boss', bossName); } catch {} set({ bossName }); },
   setNearScreen: (nearScreen) => set({ nearScreen, ...(nearScreen ? {} : { screenOpen: false }) }),
@@ -270,6 +334,34 @@ export const useOffice = create((set, get) => ({
         feed: merge(s.feed, { who: a.name, color: a.color, agent: id }).slice(0, 120),
       };
     });
+  },
+
+  // ---------- Claude is waiting for you ----------
+  // needs: { kind: 'approval' | 'question' | 'input', text, session }. 'input' (idle, your turn) is
+  // the quiet one: no ring pulse, no desktop alert.
+  setNeeds: (id, needs) => {
+    get().ensureAgent(id);
+    const a = get().agents[id];
+    if (!a) return;
+    const n = { kind: needs.kind, text: str(needs.text), session: str(needs.session), at: Date.now() };
+    get().patch(id, { needs: n });
+    if (n.kind !== 'input') get().say(id, `✋ ${n.text || tr('Needs your OK')}`, 6000, 'needs');
+    get().log(id, n.kind === 'input' ? tr('Waiting for your next message') : tr('Waiting for you: {text}', { text: n.text || tr('approval') }), 'info', 'Claude');
+  },
+  clearNeeds: (id) => { const a = get().agents[id]; if (a?.needs) get().patch(id, { needs: null }); },
+
+  // a tool call seen for this agent: count it and remember the file it touched
+  noteTool: (id, tool, input = {}) => {
+    const a = get().agents[id];
+    if (!a || !tool) return;
+    const tools = { ...a.tools, [tool]: (a.tools[tool] ?? 0) + 1 };
+    const path = str(input.file_path) || str(input.path);
+    let files = a.files;
+    if (path) {
+      const name = path.split(/[\\/]/).pop() || path;
+      files = [{ name, path, tool, time: stamp() }, ...a.files.filter((f) => f.path !== path)].slice(0, 12);
+    }
+    get().patch(id, { tools, files });
   },
 
   // ---------- Problems ----------

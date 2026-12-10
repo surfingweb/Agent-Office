@@ -220,6 +220,16 @@ describe('sub-agent tracking', () => {
     expect(o.tasks().map((t) => t.status)).toEqual(['completed', 'completed']);
   });
 
+  it('ignores Notification events (the free office shows them) without changing anyone', () => {
+    const o = office();
+    o.send(prompt(), spawn('t1', 'frontend'));
+    const before = JSON.stringify(o.s().agents);
+    const nEvents = o.events.length;
+    o.send({ hook: 'Notification', session_id: 's1', notification_type: 'permission_prompt', message: 'Claude needs your permission' } as HookEvent);
+    expect(JSON.stringify(o.s().agents)).toBe(before);
+    expect(o.events.length).toBe(nEvents);
+  });
+
   it('lets go of a sub-agent after a long silence', () => {
     const o = office();
     o.send(prompt(), spawn('t1', 'backend'));

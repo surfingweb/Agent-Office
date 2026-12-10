@@ -17,8 +17,16 @@ describe('Test events (local demo)', () => {
   it('plays locally and never talks to the server', async () => {
     const run = runDemo();
     expect(demoRunning()).toBe(true);
-    const length = DEMO.reduce((t, e) => t + (e.hook === 'Service' && e.state === 'down' ? 7000 : 1800), 0);
-    await vi.advanceTimersByTimeAsync(length + 50);
+    const slow = (e) => (e.hook === 'Service' && e.state === 'down') || e.hook === 'Notification';
+    const length = DEMO.reduce((t, e) => t + (slow(e) ? 7000 : 1800), 0);
+    // the permission prompt: the frontend (the running foreground sub-agent) waits for you
+    const before = DEMO.findIndex((e) => e.hook === 'Notification');
+    const upTo = DEMO.slice(0, before).reduce((t, e) => t + (slow(e) ? 7000 : 1800), 0) + 50;
+    await vi.advanceTimersByTimeAsync(upTo);
+    expect(S().agents.frontend.needs?.kind).toBe('approval');
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(S().agents.frontend.needs).toBeNull(); // the approved tool finished: the wait is over
+    await vi.advanceTimersByTimeAsync(length - upTo - 7000 + 100);
     expect(await run).toBe(true);
     expect(fetch).not.toHaveBeenCalled();
     expect(S().feed.some((l) => l.text.startsWith('Request: Add a login page'))).toBe(true);
