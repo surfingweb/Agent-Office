@@ -25,12 +25,18 @@ Watch them work, see your containers fail, walk in and read their screens.
 - **Your project decides the team.** `/agent-office:setup` reads the repository and creates one agent per area — Flutter, backend, DevOps, QA… The building grows a furnished room for each one.
 - **Errors have a severity.** Every log line, failed tool call and container state is graded *minor*, *moderate*, *major* or *critical*. Agents, desks, monitors and lists take that colour, and from the level you choose the agent panics — red alarm light, siren on the server rack, a trip to the lounge. A line that repeats is grouped into one entry with a counter and raised one level.
 - **Stopped containers send agents to the lounge.** When a Docker container exits, crash-loops or turns unhealthy, its agent sits on the sofa until the service is back.
-- **It tells you when Claude is waiting.** When Claude needs your OK for a tool or asks you a question, that agent raises a hand under an amber ring, the panel shows who is waiting and the browser tab says *(1) Waiting for you*. Turn on desktop alerts in Settings to get a system notification when the office is in the background.
+- **It tells you when Claude is waiting.** When Claude needs your OK for a tool or asks you a question, that agent raises a hand under an amber ring, the panel shows who is waiting, a soft chime plays and the browser tab says *(1) Waiting for you*. With several sub-agents running, the hand goes to the one whose tool call is blocked (the panel says so when it can't be sure). Turn on desktop alerts in Settings to get a system notification when the office is in the background.
+- **Nothing is lost when you reload.** The office server keeps the last 12 hours of events in memory, so a page you open or reload shows who is still waiting, today's timeline and stats, without replaying old alarms or sounds.
+- **It notices agents that went quiet.** An agent that should be busy but has sent nothing for 4 minutes gets a muted *no activity 6m* label: a long build, or a command or session that hung. An agent waiting for you is never flagged.
+- **A timeline of the day.** The Events tab opens with who worked when, where the errors and the waits for you fell (last hour, 4 hours or today). Click a moment to jump the feed there. Each agent's card shows today's stats: time working, tool calls, files changed, tasks done and errors.
+- **Record and replay.** The record button saves everything from now until you stop as a file; Settings › Recordings saves the whole session so far, or opens a recording to play it back. A recording holds your prompts, commands and file paths, so share it only with people who may see them.
+- **All your projects at a glance.** Press <kbd>A</kbd> for a card per running office: who is working, who is waiting for you, errors in the last hour and the last activity. Click a card to open that office.
 - **Click anyone to see their work.** The camera glides to the agent and the panel shows their task, the tools they called, the files they touched and their recent activity. Press <kbd>F</kbd> to keep the camera on them.
 - **A panel that stays out of the way.** Team, Events and Services tabs; the event feed has search, filters by agent and level, and a pause button. Press <kbd>H</kbd> to hide the panel and <kbd>?</kbd> for every shortcut.
 - **Boss mode.** Press <kbd>B</kbd>, walk through the office in third person, stand at a desk and press <kbd>E</kbd> to read that agent's terminal.
 - **Claude Code and Codex in one office.** Run both on the same project and each agent wears a **CLAUDE** or **CODEX** tag, so you see which tool is doing what.
-- **Day and night.** One click switches the office between a sunny day and a lamp-lit night.
+- **Day and night.** One click switches the office between a sunny day and a lamp-lit night, in every office on this computer at once.
+- **Works on a narrow screen.** Below 600 px wide the panel becomes a bottom sheet with larger touch targets. (The office only listens on this computer, so a phone can't reach it over the network.)
 
 <table>
 <tr>
@@ -123,6 +129,8 @@ Press <kbd>?</kbd> in the office for this list. Shortcuts are off while you type
 | <kbd>F</kbd> | Follow the selected agent with the camera |
 | <kbd>/</kbd> | Search the events |
 | <kbd>H</kbd> | Hide or show the panel |
+| <kbd>A</kbd> | All offices on this computer |
+| <kbd>T</kbd> | Timeline and events |
 | <kbd>N</kbd> | Day / night |
 | <kbd>M</kbd> | Mute alarms |
 | <kbd>C</kbd> | Cinema camera: drifts around and flies to whoever is busy |
@@ -142,6 +150,8 @@ Build my premium Agent Office. My Synty POLYGON Office zip is in Downloads and m
 ```
 
 Claude runs `/agent-office:premium`, which finds your files, converts them in about a minute and opens the office.
+
+The premium office also shows when Claude is waiting for you: the agent waves, its label turns amber and its status reads *Needs your OK*, and the wait comes back after a reload. Custom looks (below) apply to the free office only, because the premium office's people are the pack's own characters.
 
 ## Boss mode
 
@@ -294,7 +304,11 @@ Each team member is a person with a generated name and look. Give a team entry a
 
 ### Day and night
 
-Pick **Day** or **Night** in Settings or press <kbd>N</kbd>; the office remembers your choice. The office never looks up your location and makes no requests to outside services (apart from loading its fonts).
+Pick **Day** or **Night** in Settings or press <kbd>N</kbd>. The choice, like the chime switch, is shared by every office on this computer (it is kept in `prefs.json` in the run folder, `~/.agent-office/run`). The office never looks up your location and makes no requests to outside services (apart from loading its fonts).
+
+### What the office keeps
+
+Each office keeps its recent events (the last 12 hours, at most 3,000 events) **in memory only**, to show a page that opens or reloads what happened before. Nothing is written to disk, and it is gone when the office stops. A page left in Simulation mode counts as an open office, so the server does not stop itself for being idle while you watch the demo.
 
 ## Troubleshooting
 
@@ -330,6 +344,8 @@ Claude Code / Codex hooks ──┐
 docker ps / logs ───────────┼──> plugin/office/server.mjs (127.0.0.1:4777) ──SSE──> 3D office in your browser
 run.mjs, log files ─────────┘
 ```
+
+The server also answers `GET /summary` (this office's status, for the *All offices* view) and `GET/POST /prefs` (the shared Day/Night and chime). Like every other address, they accept requests only from this computer.
 
 ```
 app/      React + Three.js (React Three Fiber) source of the office

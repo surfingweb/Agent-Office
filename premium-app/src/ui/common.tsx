@@ -2,7 +2,14 @@ import type { ReactNode } from 'react';
 import type { AgentId, AgentStatus, Speaker } from '../core/types';
 import { PROFILES, STATUS_COLOR, STATUS_LABEL } from '../core/agents';
 
-export function StatusPill({ status }: { status: AgentStatus }) {
+export function StatusPill({ status, needs }: { status: AgentStatus; needs?: { kind: 'approval' | 'question' } | null }) {
+  if (needs) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+        ✋ {needs.kind === 'question' ? 'Question' : 'Needs your OK'}
+      </span>
+    );
+  }
   const c = STATUS_COLOR[status];
   return (
     <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: `${c}22`, color: c }}>

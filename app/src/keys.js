@@ -12,6 +12,8 @@ export const SHORTCUTS = [
   ['F', 'Follow the selected agent'],
   ['/', 'Search the events'],
   ['H', 'Hide or show the panel'],
+  ['A', 'All offices on this computer'],
+  ['T', 'Timeline and events'],
   ['N', 'Day / night'],
   ['M', 'Mute alarms'],
   ['B', 'Boss mode (walk with WASD)'],
@@ -24,7 +26,7 @@ export function keyAction(k, s) {
   if (s.boss) return null; // boss mode has its own keys
   if (k === '?') return { type: 'help' };
   if (k === 'escape') {
-    if (s.helpOpen || s.settingsOpen) return { type: 'close' };
+    if (s.helpOpen || s.settingsOpen || s.overviewOpen) return { type: 'close' };
     if (s.follow) return { type: 'unfollow' };
     if (s.selected) return { type: 'deselect' };
     return null;
@@ -47,6 +49,8 @@ export function keyAction(k, s) {
   if (k === 'f') return s.selected ? { type: 'follow', id: s.selected } : null;
   if (k === '/') return { type: 'search' };
   if (k === 'h') return { type: 'panel' };
+  if (k === 'a') return { type: 'offices' };
+  if (k === 't') return { type: 'events' };
   if (k === 'n') return { type: 'theme' };
   if (k === 'm') return { type: 'mute' };
   return null;
@@ -56,7 +60,9 @@ export function runAction(act) {
   const s = useOffice.getState();
   switch (act.type) {
     case 'help': s.setHelpOpen(!s.helpOpen); break;
-    case 'close': s.setHelpOpen(false); s.setSettingsOpen(false); break;
+    case 'close': s.setHelpOpen(false); s.setSettingsOpen(false); s.setOverviewOpen(false); break;
+    case 'offices': s.setOverviewOpen(!s.overviewOpen); break;
+    case 'events': s.setTab('events'); break;
     case 'unfollow': s.stopFollow(); break;
     case 'deselect': s.select(s.selected); break;
     case 'boss': s.setBoss(true); break;

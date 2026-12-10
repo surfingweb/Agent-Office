@@ -71,16 +71,18 @@ function req(port, pathname, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 
-function sse(port) {
+function sse(port, pathname = '/events', headers = {}) {
   const got = [];
-  const r = http.get({ host: '127.0.0.1', port, path: '/events' }, (res) => {
+  const r = http.get({ host: '127.0.0.1', port, path: pathname, headers }, (res) => {
     let buf = '';
     res.on('data', (c) => {
       buf += c;
       let i;
       while ((i = buf.indexOf('\n\n')) >= 0) {
         const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
-        if (chunk.startsWith('data: ')) got.push(JSON.parse(chunk.slice(6)));
+        // an event is `id: <boot>.<seq>` (optional) then `data: <json>`
+        const data = chunk.split('\n').find((l) => l.startsWith('data: '));
+        if (data) got.push(JSON.parse(data.slice(6)));
       }
     });
   });
@@ -268,4 +270,97 @@ test('an office with no browser and no events stops by itself after the idle tim
   await waitFor(() => !alive(p.pid), 10_000);
   assert.equal(alive(p.pid), false);
   assert.equal(readState(project), null, 'state file removed on idle stop');
+});
+
+const post = (port, body) => req(port, '/event', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+test('a page that opens later gets the history; a reconnect gets only what it missed', async () => {
+  const project = makeProject('history');
+  const srv = await startServer(project);
+  await post(srv.port, [
+    { hook: 'UserPromptSubmit', session_id: 'h', prompt: 'ship it' },
+    { hook: 'PreToolUse', session_id: 'h', tool: 'Bash', tool_use_id: 'b1' },
+    { hook: 'Notification', session_id: 'h', notification_type: 'permission_prompt', message: 'needs permission to use Bash' },
+  ]);
+  const a = sse(srv.port);
+  try {
+    await a.ready();
+    const snap = a.got.find((e) => e.hook === 'Snapshot');
+    assert.deepEqual(snap.history.map((e) => e.hook), ['UserPromptSubmit', 'PreToolUse', 'Notification']);
+    assert.ok(snap.history.every((e) => typeof e.ts === 'number' && typeof e.seq === 'number'), 'events are stamped');
+    assert.equal(snap.resume, false);
+    const { boot, seq } = snap;
+    await post(srv.port, { hook: 'PostToolUse', session_id: 'h', tool: 'Bash', tool_use_id: 'b1' });
+    // our own reconnect: ?boot=&since=
+    const b = sse(srv.port, `/events?boot=${boot}&since=${seq}`);
+    await b.ready();
+    const again = b.got.find((e) => e.hook === 'Snapshot');
+    assert.equal(again.resume, true);
+    assert.deepEqual(again.history.map((e) => e.hook), ['PostToolUse']);
+    b.close();
+    // the browser's own reconnect: Last-Event-ID
+    const c = sse(srv.port, '/events', { 'last-event-id': `${boot}.${seq + 1}` });
+    await c.ready();
+    assert.deepEqual(c.got.find((e) => e.hook === 'Snapshot').history, []);
+    c.close();
+    // a seq from another server run is ignored: everything again
+    const d = sse(srv.port, `/events?boot=nope&since=${seq}`);
+    await d.ready();
+    assert.equal(d.got.find((e) => e.hook === 'Snapshot').history.length, 4);
+    d.close();
+  } finally { a.close(); }
+});
+
+test('/summary says who is waiting and what is going on, without counting as activity', async () => {
+  const project = makeProject('summary');
+  const srv = await startServer(project);
+  await post(srv.port, [
+    { hook: 'UserPromptSubmit', session_id: 'x', prompt: 'fix the login page' },
+    { hook: 'PreToolUse', session_id: 'x', tool: 'Agent', input: { subagent_type: 'frontend' } },
+    { hook: 'PostToolUseFailure', session_id: 'x', tool: 'Bash', error: 'exit 1' },
+    { hook: 'Notification', session_id: 'x', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' },
+  ]);
+  const r = await req(srv.port, '/summary');
+  assert.equal(r.status, 200);
+  const s = JSON.parse(r.body);
+  assert.equal(s.project, 'summary');
+  assert.equal(s.waiting.length, 1);
+  assert.equal(s.waiting[0].kind, 'approval');
+  assert.equal(s.errors, 1);
+  assert.deepEqual(s.active, ['frontend', 'manager']);
+  assert.equal(typeof s.lastEventAt, 'number');
+});
+
+test('a Simulation page keeps the office alive, and gets no events', async () => {
+  const project = makeProject('presence');
+  const p = spawn(process.execPath, [path.join(OFFICE, 'server.mjs')], {
+    cwd: project, stdio: 'ignore',
+    env: envFor({ AGENT_OFFICE_PROJECT: project, AGENT_OFFICE_PORT: String(PORT + 40), AGENT_OFFICE_IDLE_MINUTES: '0.03' }), // ~2 s
+  });
+  pids.add(p.pid);
+  const st = await waitFor(() => readState(project));
+  const w = sse(st.port, '/events?presence=1');
+  try {
+    await sleep(4500);
+    assert.equal(alive(p.pid), true, 'still running past the idle time while a Simulation page is open');
+    assert.equal(w.got.length, 0, 'no snapshot or events for a presence connection');
+  } finally { w.close(); }
+  await waitFor(() => !alive(p.pid), 10_000);
+});
+
+test('preferences are shared through the run folder, and only known values are kept', async () => {
+  const project = makeProject('prefs');
+  const srv = await startServer(project);
+  const body = JSON.stringify({ theme: 'night', chime: false, evil: '<script>', extra: 1 });
+  const w = await req(srv.port, '/prefs', { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+  assert.equal(w.status, 200);
+  assert.deepEqual(JSON.parse(w.body), { theme: 'night', chime: false });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(RUN, 'prefs.json'), 'utf8')), { theme: 'night', chime: false });
+  // another office reads the same prefs
+  assert.deepEqual(JSON.parse((await req(srvA.port, '/prefs')).body), { theme: 'night', chime: false });
+  const bad = await req(srv.port, '/prefs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ theme: 'purple' }) });
+  assert.deepEqual(JSON.parse(bad.body), { theme: 'night', chime: false });
+  // a foreign page cannot change them
+  const foreign = await req(srv.port, '/prefs', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: JSON.stringify({ theme: 'day' }) });
+  assert.equal(foreign.status, 403);
 });

@@ -112,7 +112,7 @@ export function ManagerModal() {
         {AGENT_IDS.map((id) => (
           <button key={id} onClick={() => { s.openModal(null); s.select(id); }} className="rounded-xl bg-black/25 p-2 text-left hover:bg-white/6">
             <div className="flex items-center gap-1.5"><AgentBadge id={id} size={20} /><span className="text-[12.5px] font-semibold">{s.agents[id].name}</span></div>
-            <div className="mt-1.5"><StatusPill status={s.agents[id].status} /></div>
+            <div className="mt-1.5"><StatusPill status={s.agents[id].status} needs={s.agents[id].needs} /></div>
           </button>
         ))}
       </div>

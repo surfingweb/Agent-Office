@@ -5,14 +5,15 @@ import Office from './Office.jsx';
 import Agent, { AlarmLights } from './Agent.jsx';
 import { useOffice } from './store.js';
 import { startSim, stopSim } from './sim.js';
-import { startLive, stopLive, resolveServer, hadSnapshot } from './live.js';
+import { startLive, stopLive, resolveServer, hadSnapshot, startPresence, stopPresence, watchSharedPrefs } from './live.js';
 import { stopDemo } from './demo.js';
 import { BossController, BossHud } from './Boss.jsx';
-import { replayUrl, startReplay, stopReplay } from './replay.js';
+import { replayUrl, startReplay, stopReplay, playRecording } from './replay.js';
 import { SkyBackdrop, StudioLight, CinemaCamera } from './Look.jsx';
 import ErrorBoundary from './ErrorBoundary.jsx';
 import { CameraDirector } from './Camera.jsx';
 import Panel, { PanelTab, CameraBar, HelpOverlay, AlertBanner } from './ui/Panel.jsx';
+import Overview from './ui/Overview.jsx';
 import { watchAttention } from './attention.js';
 
 // post-processing lives in its own chunk
@@ -56,6 +57,7 @@ export default function App() {
   const panelOpen = useOffice((s) => s.panelOpen);
 
   useEffect(() => watchAttention(), []);
+  useEffect(() => (replayUrl() ? undefined : watchSharedPrefs()), []);
   useEffect(() => {
     if (replayUrl()) return;
     // team: project settings or .claude/agents (when the server is running)
@@ -70,17 +72,23 @@ export default function App() {
       .catch(() => {});
   }, []);
   const replay = replayUrl();
+  const fileReplay = useOffice((s) => s.replayFile);
   useEffect(() => {
     if (!replay) return;
     startReplay(replay);
     return () => stopReplay();
   }, [replay]);
   useEffect(() => {
-    if (replay) return;
-    if (mode === 'sim') { stopLive(); startSim(); }
-    else { stopSim(); startLive(); }
-    return () => { stopDemo(); stopSim(); stopLive(); };
-  }, [mode, replay]);
+    if (!fileReplay || replay) return;
+    playRecording(fileReplay);
+    return () => stopReplay();
+  }, [fileReplay, replay]);
+  useEffect(() => {
+    if (replay || fileReplay) return;
+    if (mode === 'sim') { stopLive(); startSim(); startPresence(); }
+    else { stopPresence(); stopSim(); startLive(); }
+    return () => { stopDemo(); stopSim(); stopLive(); stopPresence(); };
+  }, [mode, replay, fileReplay]);
 
   return (
     <div className={`app ${sky.lamps > 0.5 ? 'night' : 'day'} ${panelOpen ? '' : 'panel-hidden'}`}>
@@ -110,6 +118,7 @@ export default function App() {
         <CameraBar />
         <PanelTab />
         <HelpOverlay />
+        <Overview />
         </ErrorBoundary>
       </div>
       {panelOpen && <ErrorBoundary name="panel" className="crash-panel"><Panel /></ErrorBoundary>}

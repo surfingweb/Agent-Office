@@ -24,3 +24,28 @@ export function alarmSound(severity = 'major') {
     o.stop(t + seq.length * 0.14 + 0.02);
   } catch {}
 }
+
+// Soft two-note chime: someone is waiting for you. Quieter and rounder than the alarm.
+let lastChime = 0;
+export function chimeSound() {
+  const t0 = Date.now();
+  if (t0 - lastChime < 4000) return;
+  lastChime = t0;
+  try {
+    ctx ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'suspended') ctx.resume();
+    const t = ctx.currentTime;
+    [[784, 0], [1175, 0.16]].forEach(([f, d]) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f, t + d);
+      g.gain.setValueAtTime(0.0001, t + d);
+      g.gain.exponentialRampToValueAtTime(0.05, t + d + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.55);
+      o.connect(g).connect(ctx.destination);
+      o.start(t + d);
+      o.stop(t + d + 0.6);
+    });
+  } catch {}
+}

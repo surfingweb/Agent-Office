@@ -50,7 +50,7 @@ export function ChatWindow({ id }: { id: AgentId }) {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="font-bold">{a.name}</span>
-            <StatusPill status={a.status} />
+            <StatusPill status={a.status} needs={a.needs} />
             {a.speaking && <SpeakingBars color={a.color} />}
           </div>
           <div className="truncate text-[11.5px] text-muted">{PROFILES[id].role}{task ? ` · ${task.title} (${Math.round(task.progress)}%)` : ''}</div>

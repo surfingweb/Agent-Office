@@ -6,6 +6,8 @@
 //  - GET  /premium/   premium office (ui-premium/); /models/ = models built on the user's own computer
 //  - GET  /health     status
 //  - GET  /offices    every running office on this computer (one per project), this one first
+//  - GET  /summary    a short status of this office, for the "All offices" overview
+//  - GET/POST /prefs  preferences shared by every office on this computer (Day/Night, chime)
 // Also watches Docker containers and log files.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -16,6 +18,8 @@ import { PORTS, probe, writeState, clearState, projectKey, findOffice, listOffic
 import { startDocker } from './watch-docker.mjs';
 import { startFiles } from './watch-files.mjs';
 import { computeTeam, signature } from './team.mjs';
+import { makeHistory, summarize } from './history.mjs';
+import { readPrefs, writePrefs } from './prefs.mjs';
 
 // the project's real path: also the key of its state file, and what events are checked against
 const project = projectKey(process.env.AGENT_OFFICE_PROJECT || process.cwd());
@@ -26,14 +30,16 @@ const config = loadConfig(project); // updated in place when the file changes
 let team = computeTeam(project, config);
 const sev = makeClassifier(config); // severity rules and repeat counting
 const clients = new Set();
+// Pages in Simulation mode: they show no events, but they count as an open browser for the idle stop.
+const watchers = new Set();
+const history = makeHistory();
 let lastActivity = Date.now(); // last hook event or browser connection (see the idle stop below)
 const services = new Map(); // id -> last Service event
-const recentLogs = []; // last logs, for a browser that connects later
 
 function broadcast(ev) {
+  history.add(ev); // stamps ts and seq
   if (ev.hook === 'Service') services.set(ev.id, ev);
-  if (ev.hook === 'Log') { recentLogs.push(ev); if (recentLogs.length > 40) recentLogs.shift(); }
-  const data = `data: ${JSON.stringify(ev)}\n\n`;
+  const data = `id: ${history.boot}.${ev.seq}\ndata: ${JSON.stringify(ev)}\n\n`;
   for (const c of clients) c.write(data);
 }
 
@@ -135,12 +141,54 @@ function handler(req, res) {
     return;
   }
 
-  if (req.url === '/events') {
+  const u = new URL(req.url, 'http://x');
+  if (u.pathname === '/events') {
     res.writeHead(200, { ...CORS, 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
-    res.write(`data: ${JSON.stringify({ hook: 'Snapshot', services: [...services.values()], logs: recentLogs, project: path.basename(project), team, severity: settingsFrom(config) })}\n\n`);
-    clients.add(res);
     lastActivity = Date.now();
+    if (u.searchParams.get('presence') === '1') {
+      // a Simulation page: keeps the office alive, gets no events
+      res.write(': presence\n\n');
+      watchers.add(res);
+      req.on('close', () => { watchers.delete(res); lastActivity = Date.now(); });
+      return;
+    }
+    // Where this page left off: the browser's own reconnect sends Last-Event-ID, our reconnect
+    // sends ?boot=&since=. Only a seq from this same server run counts.
+    const [lastBoot, lastSeq] = String(req.headers['last-event-id'] || '').split('.');
+    const boot = lastBoot || u.searchParams.get('boot');
+    const since = boot === history.boot ? Number(lastSeq || u.searchParams.get('since')) || 0 : 0;
+    // the Snapshot carries an id too: if the stream drops before any live event, the browser's
+    // own reconnect still says where it left off (and gets only what it missed)
+    res.write(`id: ${history.boot}.${history.seq}\ndata: ${JSON.stringify({
+      hook: 'Snapshot', services: [...services.values()], project: path.basename(project), team, severity: settingsFrom(config),
+      boot: history.boot, seq: history.seq, resume: since > 0, history: history.since(since), prefs: readPrefs(),
+    })}\n\n`);
+    clients.add(res);
     req.on('close', () => { clients.delete(res); lastActivity = Date.now(); });
+    return;
+  }
+
+  if (u.pathname === '/summary') {
+    // read by other offices' pages: it must not count as activity here
+    const s = summarize(history.since(0), { services: [...services.values()] });
+    res.writeHead(200, { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' })
+      .end(JSON.stringify({ project: path.basename(project), version: VERSION, ...s }));
+    return;
+  }
+
+  if (u.pathname === '/prefs') {
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => { body += c; if (body.length > 2000) req.destroy(); });
+      req.on('end', () => {
+        let saved;
+        try { saved = writePrefs(JSON.parse(body)); } catch { res.writeHead(400, CORS).end(); return; }
+        broadcast({ hook: 'Prefs', prefs: saved });
+        res.writeHead(200, { ...CORS, 'content-type': 'application/json' }).end(JSON.stringify(saved));
+      });
+      return;
+    }
+    res.writeHead(200, { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(readPrefs()));
     return;
   }
 
@@ -157,7 +205,7 @@ function handler(req, res) {
   if (req.url === '/health') {
     res.writeHead(200, { ...CORS, 'content-type': 'application/json' }).end(JSON.stringify({
       name: 'agent-office', ok: true, pid: process.pid, project, key: project, version: VERSION,
-      clients: clients.size, docker: status.docker, logs: status.logs,
+      clients: clients.size, watchers: watchers.size, history: history.size, docker: status.docker, logs: status.logs,
       config: config.file, services: services.size, port: listening.port, urls: listening.urls, tried: listening.tried,
       premium: premiumReady(),
     }));
@@ -261,7 +309,7 @@ const resolve = (name) => resolveAgent(name, config, team);
 let docker = config.docker !== false ? startDocker(config, broadcast, status, resolve, sev) : null;
 let files = startFiles(config, project, broadcast, status, resolve, sev);
 
-setInterval(() => { for (const c of clients) c.write(': ping\n\n'); }, 15_000);
+setInterval(() => { for (const c of [...clients, ...watchers]) c.write(': ping\n\n'); }, 15_000);
 
 // Settings that decide what the watchers follow; when they change, the watchers are restarted.
 const watchKey = (c) => JSON.stringify([c.logs, c.docker !== false, c.ignoreContainers, c.containers, c.allContainers, team.map((r) => r.id)]);
@@ -317,7 +365,7 @@ process.on('SIGINT', bye);
 const IDLE_MS = Number(process.env.AGENT_OFFICE_IDLE_MINUTES ?? 120) * 60_000;
 if (IDLE_MS > 0) {
   setInterval(() => {
-    if (clients.size === 0 && Date.now() - lastActivity > IDLE_MS) {
+    if (clients.size === 0 && watchers.size === 0 && Date.now() - lastActivity > IDLE_MS) {
       console.log(`Idle for ${Math.round(IDLE_MS / 60_000)} min with no browser open. Stopping.`);
       bye();
     }

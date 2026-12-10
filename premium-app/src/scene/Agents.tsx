@@ -103,7 +103,9 @@ function AgentFigure({ id }: { id: AgentId }) {
       pose.current.mode = target.current.seated ? (working ? 'type' : 'sit') : 'stand';
     }
     pose.current.talking = agent.speaking;
-    pose.current.gesture = agent.place === 'coffee' && !walking ? 'drink' : agent.status === 'completed' && !walking ? 'clap' : engaged && !target.current.seated ? 'wave' : null;
+    // waiting for the user: the agent waves for attention (the free office raises a hand)
+    pose.current.gesture = agent.needs && !walking ? 'wave'
+      : agent.place === 'coffee' && !walking ? 'drink' : agent.status === 'completed' && !walking ? 'clap' : engaged && !target.current.seated ? 'wave' : null;
     group.current.position.set(b.x, 0, b.z);
     group.current.rotation.y = b.rot;
   });
@@ -131,7 +133,7 @@ function AgentFigure({ id }: { id: AgentId }) {
               {lastLine.length > 110 ? lastLine.slice(0, 108) + '…' : lastLine}
             </div>
           )}
-          <div className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-white/10 bg-slate-950/80 px-2.5 py-1 text-[12px] font-semibold text-white shadow">
+          <div className={`flex items-center gap-1.5 whitespace-nowrap rounded-full border bg-slate-950/80 px-2.5 py-1 text-[12px] font-semibold text-white shadow ${agent.needs ? 'border-amber-400 shadow-[0_0_18px_rgba(245,184,61,0.45)]' : 'border-white/10'}`}>
             <span className="h-2 w-2 rounded-full" style={{ background: STATUS_COLOR[agent.status], boxShadow: `0 0 8px ${STATUS_COLOR[agent.status]}` }} />
             {agent.name}
             {agent.source && (
@@ -142,7 +144,9 @@ function AgentFigure({ id }: { id: AgentId }) {
                 {agent.source === 'codex' ? 'CODEX' : 'CLAUDE'}
               </span>
             )}
-            <span className="font-normal text-slate-400">· {STATUS_LABEL[agent.status]}</span>
+            {agent.needs
+              ? <span className="text-amber-300">✋ {agent.needs.kind === 'question' ? 'has a question' : 'needs your OK'}</span>
+              : <span className="font-normal text-slate-400">· {STATUS_LABEL[agent.status]}</span>}
           </div>
         </div>
       </Html>

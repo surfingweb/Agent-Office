@@ -1,6 +1,7 @@
 // Live mode: turns events from Claude Code hooks, Docker, terminals and log files into
 // agent actions.
-import { useOffice } from './store.js';
+import { useOffice, applySharedPrefs, setPrefsBase } from './store.js';
+import { at, now } from './clock.js';
 import { fromLegacy, isLevel, severityOf } from './severity.js';
 import { tr } from './i18n.js';
 import { personName } from './crew.js';
@@ -64,6 +65,36 @@ function cleanEvent(raw) {
   return e;
 }
 
+// Tool calls that started and have not finished: { id, agent, tool, session }. When Claude asks for
+// permission, the agent with the matching open call is the one waiting (the Notification itself
+// does not say which agent it is).
+let openCalls = [];
+let openSeq = 0;
+function openCall(e, agent, tool) {
+  openCalls.push({ id: e.tool_use_id || `#${++openSeq}`, agent, tool, session: e.session_id });
+  if (openCalls.length > 200) openCalls.shift();
+}
+function closeCall(e, agent, tool) {
+  let i = e.tool_use_id ? openCalls.findIndex((c) => c.id === e.tool_use_id) : -1;
+  if (i < 0) i = openCalls.findIndex((c) => c.agent === agent && c.tool === tool && sameSession(e)(c));
+  if (i >= 0) openCalls.splice(i, 1);
+}
+// Which agent a Notification is about. { who, unsure } — unsure = how many agents it could be.
+export function waiterFor(e, fallback) {
+  const mine = openCalls.filter(sameSession(e));
+  const text = str(e.message);
+  const named = mine.filter((c) => c.tool && new RegExp(`\\b${c.tool.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(text));
+  const pool = named.length ? named : mine;
+  const agents = [...new Set(pool.map((c) => c.agent))];
+  if (!agents.length) return { who: fallback, unsure: 0 };
+  // the newest open call is the most likely one to be blocked
+  return { who: pool.at(-1).agent, unsure: agents.length > 1 ? agents.length : 0 };
+}
+export const _resetOpenCalls = () => { openCalls = []; };
+
+// This agent did something just now (see activity.js)
+const touch = (id) => { const a = id && S().agents[id]; if (a && a.seenAt !== now()) S().patch(id, { seenAt: now() }); };
+
 let running = []; // started sub-agents (fallback when agent_type is missing): { id, agent, session, async }
 // Several sessions (e.g. Claude Code and Codex) write to one office: the fallback stays within a session.
 const sameSession = (e) => (r) => !e.session_id || !r.session || r.session === e.session_id;
@@ -104,7 +135,7 @@ function startSub(agent, task) {
   const s = S();
   s.ensureAgent(agent);
   const a = S().agents[agent];
-  S().patch(agent, { activeAt: Date.now() });
+  S().patch(agent, { activeAt: now(), seenAt: now() });
   if (a.dest === 'desk' && (a.state === 'working' || (a.state === 'walking' && a.after?.state === 'working'))) return;
   S().patch(agent, { task });
   S().goToDesk(agent, { state: 'working' });
@@ -117,7 +148,8 @@ function finishSub(agent) {
   s.log(agent, tr('✓ Task done'));
   s.say(agent, tr('Done!'), 2500, 'ok');
   s.patch(agent, { task: '' });
-  const finishedAt = Date.now();
+  s.mark(agent, 'done', tr('Task done'));
+  const finishedAt = now();
   // go rest, unless the agent was given new work in the meantime
   setTimeout(() => { const a = S().agents[agent]; if (a && a.activeAt <= finishedAt) S().goToLounge(agent); }, 1200);
 }
@@ -140,7 +172,7 @@ export function handleEvent(raw) {
   switch (hook) {
     case 'Notification': {
       const type = e.notification_type;
-      const who = actorOf(e);
+      const { who, unsure } = waiterFor(e, actorOf(e));
       const text = short(e.message || e.title, 120);
       if (NEEDS_DONE.has(type)) { const a = S().agents[who]; if (a?.needs?.kind === 'question') s.clearNeeds(who); break; }
       const kind = NEEDS_KIND[type]
@@ -148,7 +180,8 @@ export function handleEvent(raw) {
         ?? (!type && /permission/i.test(text) ? 'approval' : null);
       if (!kind) { if (text) { s.ensureAgent(who); s.log(who, text, 'info', 'Claude'); } break; }
       mark(who);
-      s.setNeeds(who, { kind, text, session: e.session_id });
+      s.setNeeds(who, { kind, text, session: e.session_id, unsure: kind === 'approval' ? unsure : 0 });
+      touch(who);
       break;
     }
     case 'Team': {
@@ -169,9 +202,17 @@ export function handleEvent(raw) {
       snapKey = key;
       if (Array.isArray(e.team)) s.setTeam(e.team, first ? { replace: true } : {});
       if (Array.isArray(e.services)) for (const sv of e.services) S().setService(sv);
-      replayLogs(e.logs);
+      replayLogs(e.logs); // servers before 1.9 send recent logs instead of a history
+      if (e.prefs) applySharedPrefs(e.prefs);
+      // History this page has already handled (same server run, seq not newer) is skipped: a
+      // reconnect must never replay events twice
+      const sameRun = typeof e.boot === 'string' && e.boot === lastBoot;
+      const seenUpTo = sameRun ? lastSeq : 0;
+      if (typeof e.boot === 'string') { lastBoot = e.boot; lastSeq = Math.max(seenUpTo, num(e.seq) ?? 0); }
+      if (Array.isArray(e.history)) catchUp(seenUpTo ? e.history.filter((h) => !(typeof h?.seq === 'number' && h.seq <= seenUpTo)) : e.history);
       break;
     }
+    case 'Prefs': applySharedPrefs(e.prefs); break;
     case 'Service': s.setService(e); break;
     case 'Log': {
       const id = norm(e.agent) || 'devops';
@@ -185,6 +226,7 @@ export function handleEvent(raw) {
     case 'SessionStart': {
       // forget only this session's sub-agents; another session may still be running
       running = running.filter((r) => !sameSession(e)(r));
+      openCalls = openCalls.filter((c) => !sameSession(e)(c));
       s.goToDesk('manager', { state: 'idle' });
       mark('manager');
       s.say('manager', tr('Session started'));
@@ -204,6 +246,8 @@ export function handleEvent(raw) {
       s.goToDesk('manager', { state: 'thinking' });
       mark('manager');
       s.patch('manager', { task: p });
+      touch('manager');
+      s.mark('manager', 'prompt', p);
       s.say('manager', p, 5000);
       s.log('manager', tr('Request: {p}', { p }));
       break;
@@ -229,8 +273,9 @@ export function handleEvent(raw) {
       mark(who);
       const what = describe(tool, input);
       S().noteTool(who, tool, input);
+      openCall(e, who, tool);
       const a = S().agents[who];
-      S().patch(who, { activeAt: Date.now() });
+      S().patch(who, { activeAt: now(), seenAt: now() });
       if (a.state === 'idle' && !a.down) S().goToDesk(who, { state: 'working' });
       else S().setState(who, 'working');
       if (!S().isPanicking(who)) S().say(who, what, 2500);
@@ -238,6 +283,7 @@ export function handleEvent(raw) {
       break;
     }
     case 'PostToolUse': {
+      if (!SPAWN_TOOLS.has(tool)) { const who = actorOf(e); closeCall(e, who, tool); touch(who); }
       if (SPAWN_TOOLS.has(tool)) {
         const idx = running.findIndex((r) => r.id && r.id === e.tool_use_id);
         if (e.async) {
@@ -262,6 +308,7 @@ export function handleEvent(raw) {
       // or later main-thread tool calls would be credited to it
       const idx = SPAWN_TOOLS.has(tool) ? running.findIndex((r) => r.id && r.id === e.tool_use_id) : -1;
       const r = idx >= 0 ? running.splice(idx, 1)[0] : null;
+      if (!SPAWN_TOOLS.has(tool)) { const w = actorOf(e); closeCall(e, w, tool); touch(w); }
       if (e.is_interrupt) { if (r) finishSub(r.agent); break; }
       const who = actorOf(e);
       const sev = isLevel(e.severity) ? e.severity : (tool === 'Bash' ? 'major' : 'moderate');
@@ -278,6 +325,9 @@ export function handleEvent(raw) {
       break;
     }
     case 'Stop': {
+      openCalls = openCalls.filter((c) => !sameSession(e)(c));
+      touch('manager');
+      s.mark('manager', 'done', tr('Answer ready'));
       s.setState('manager', 'idle');
       s.patch('manager', { task: '' });
       s.say('manager', tr('Answer ready ✓'), 3000, 'ok');
@@ -291,6 +341,25 @@ export function handleEvent(raw) {
     default: break;
   }
 }
+
+// What happened before this page opened (or while it was away), from the server's history:
+// handled in order, each at its own time, quietly. Agents still end up where the events put them.
+export function catchUp(events) {
+  for (const ev of events) {
+    if (!ev || typeof ev !== 'object' || ev.hook === 'Snapshot') continue;
+    keep(ev);
+    try { at(ev.ts, () => handleEvent(ev), true); } catch (err) { console.warn(err); }
+  }
+}
+
+// Every event this page has seen, for "Save recording": { ts, ev }
+const RAW_MAX = 6000;
+let raw = [];
+function keep(ev) {
+  raw.push({ ts: typeof ev.ts === 'number' ? ev.ts : Date.now(), ev });
+  if (raw.length > RAW_MAX) raw = raw.slice(-RAW_MAX + 500);
+}
+export const seenEvents = () => raw;
 
 // Recent log lines sent with a Snapshot: show them in the feed, unless they are there already
 // (after a reconnect most of them are). Shown as log lines only: an old error does not panic again.
@@ -322,6 +391,8 @@ let retryTimer = null;
 let retries = 0;
 let opened = false; // connected at least once in this session → errors mean "reconnecting"
 let snapKey = null; // server|project of the first Snapshot in this session
+let lastBoot = null; // the server run and the last event seen, so a reconnect gets only what it missed
+let lastSeq = 0;
 
 // Has a Snapshot arrived in this live session? (then the team must only be merged, not replaced)
 export const hadSnapshot = () => snapKey !== null;
@@ -336,7 +407,9 @@ export async function startLive() {
 async function connect(my) {
   const url = await resolveServer();
   if (my !== gen || S().mode !== 'live') return;
-  const src = new EventSource(`${url}/events`);
+  setPrefsBase(url);
+  const q = lastBoot ? `?boot=${encodeURIComponent(lastBoot)}&since=${lastSeq}` : '';
+  const src = new EventSource(`${url}/events${q}`);
   es = src;
   src.onopen = () => { if (my !== gen) return; opened = true; retries = 0; S().setConn('on'); };
   src.onerror = () => {
@@ -353,7 +426,13 @@ async function connect(my) {
   };
   src.onmessage = (m) => {
     if (my !== gen) return;
-    try { handleEvent(JSON.parse(m.data)); } catch (err) { console.warn(err); }
+    try {
+      const ev = JSON.parse(m.data);
+      // a live event moves the mark; the Snapshot moves it itself, after skipping what was seen
+      if (ev && ev.hook !== 'Snapshot' && typeof ev.seq === 'number') lastSeq = Math.max(lastSeq, ev.seq);
+      if (ev && ev.hook !== 'Snapshot') keep(ev);
+      at(ev?.ts, () => handleEvent(ev), false);
+    } catch (err) { console.warn(err); }
   };
 }
 
@@ -363,8 +442,35 @@ export function stopLive() {
   retryTimer = null;
   if (es) { es.close(); es = null; }
   running = [];
+  openCalls = [];
+  raw = [];
   opened = false;
   retries = 0;
   snapKey = null;
+  lastBoot = null;
+  lastSeq = 0;
   S().setConn('off');
+}
+
+// ---------- Simulation pages and shared preferences ----------
+// A page in Simulation mode shows no events, but it is still an open office: a quiet connection
+// tells the server so, or the server would stop itself after the idle time.
+let presence = null;
+export function startPresence() {
+  stopPresence();
+  if (!served || typeof EventSource === 'undefined') return;
+  try { presence = new EventSource(`${SERVER}/events?presence=1`); } catch { presence = null; }
+}
+export function stopPresence() { if (presence) { presence.close(); presence = null; } }
+
+// Day/Night and the chime are shared by all offices on this computer: read them when the page
+// opens and whenever it comes back to the front (another office may have changed them).
+export function watchSharedPrefs() {
+  if (!served || typeof window === 'undefined') return () => {};
+  setPrefsBase(SERVER);
+  const sync = () => fetch(`${SERVER}/prefs`, { cache: 'no-store', signal: AbortSignal.timeout(1500) })
+    .then((r) => (r.ok ? r.json() : null)).then((p) => applySharedPrefs(p)).catch(() => {});
+  sync();
+  window.addEventListener('focus', sync);
+  return () => window.removeEventListener('focus', sync);
 }

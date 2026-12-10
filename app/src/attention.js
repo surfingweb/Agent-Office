@@ -29,6 +29,8 @@ export function watchAttention() {
       const a = s.agents[id];
       if (notified.get(id) === a.needs.at) continue;
       notified.set(id, a.needs.at);
+      // a wait replayed from history (page reloaded) was announced already, or is old news
+      if (Date.now() - a.needs.at > 30_000) continue;
       if (!s.desktopAlerts || typeof Notification === 'undefined' || Notification.permission !== 'granted') continue;
       if (document.visibilityState === 'visible' && document.hasFocus()) continue;
       try {

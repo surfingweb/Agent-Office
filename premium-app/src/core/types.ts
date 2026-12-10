@@ -36,6 +36,8 @@ export interface Agent extends AgentProfile {
   vacant?: boolean;
   /** Plugin mode: which tool drives this agent. Set only once a Codex event has been seen. */
   source?: 'claude' | 'codex';
+  /** Plugin mode: Claude is waiting for the user on this agent's behalf (a permission prompt or a question). */
+  needs?: { kind: 'approval' | 'question'; text: string; at: number } | null;
 }
 
 export type TaskStatus = 'queued' | 'running' | 'completed' | 'error' | 'paused';

@@ -6,7 +6,12 @@ import { useShallow } from 'zustand/react/shallow';
 import { useOffice } from '../store.js';
 import { SEV, SEV_LOWER, LEVELS, rank, visibleSev, maxSev } from '../severity.js';
 import { tr, STATE_LABEL, SERVICE_LABEL } from '../i18n.js';
-import { resolveServer } from '../live.js';
+import { resolveServer, seenEvents } from '../live.js';
+import { statsFor, duration, nearestEntry } from '../timeline.js';
+import { quietMinutes } from '../activity.js';
+import { buildRecording, download, parseRecording } from '../recording.js';
+import Timeline from './Timeline.jsx';
+import { useNow } from './useNow.js';
 import { runDemo, demoRunning } from '../demo.js';
 import { fetchOffices } from '../offices.js';
 import { filterFeed, newSince } from '../feed.js';
@@ -152,13 +157,19 @@ function StatusRow() {
   );
 }
 
+const when = (iso) => { const d = new Date(iso); return Number.isNaN(+d) ? iso : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); };
 function ReplayCard() {
   const replayInfo = useOffice((s) => s.replayInfo);
+  const fromFile = useOffice((s) => !!s.replayFile);
+  const close = useOffice((s) => s.closeRecording);
   if (!replayInfo) return null;
   return (
     <div className="replay-card">
-      <b><Icon name="play" size={13} /> {replayInfo.title}</b>
-      <span>{replayInfo.recordedAt} · {tr('real hook events')}</span>
+      <div className="replay-top">
+        <b><Icon name="play" size={13} /> {replayInfo.title}</b>
+        {fromFile && <button type="button" className="chip-btn" onClick={close}>{tr('Back to the office')}</button>}
+      </div>
+      <span>{replayInfo.recordedAt ? `${when(replayInfo.recordedAt)} · ` : ''}{tr('real hook events')}</span>
       <div className="replay-bar"><i style={{ width: `${(100 * replayInfo.at) / Math.max(1, replayInfo.total)}%` }} /></div>
     </div>
   );
@@ -179,6 +190,7 @@ function NeedsStrip() {
             <Icon name="hand" size={16} />
             <span><b>{a.name}</b> {NEEDS_LABEL[a.needs.kind]}</span>
             {a.needs.text && <em>{a.needs.text}</em>}
+            {a.needs.unsure > 1 && <em className="unsure">{tr('{n} agents were running this tool; this is the most likely one', { n: a.needs.unsure })}</em>}
           </button>
         );
       })}
@@ -236,6 +248,7 @@ function SettingsPopover() {
     open: x.settingsOpen, setOpen: x.setSettingsOpen, themeMode: x.themeMode, setThemeMode: x.setThemeMode,
     settings: x.settings, setSetting: x.setSetting, resetSettings: x.resetSettings, serverSeverity: x.serverSeverity,
     bossName: x.bossName, setBossName: x.setBossName, mode: x.mode, team: x.team, setTeam: x.setTeam,
+    chime: x.chime, setChime: x.setChime,
   })));
   const [role, setRole] = useState('');
   const ref = useRef(null);
@@ -269,7 +282,14 @@ function SettingsPopover() {
             </Field>
           )}
           <DesktopAlerts />
+          <Field label={tr('Chime')} hint={tr('when someone waits for you')}>
+            <button type="button" role="switch" aria-checked={s.chime} className={`switch ${s.chime ? 'on' : ''}`} onClick={() => s.setChime(!s.chime)}>
+              <i />{s.chime ? tr('On') : tr('Off')}
+            </button>
+          </Field>
+          <p className="field-note">{tr('Day/Night and the chime apply to every office on this computer.')}</p>
         </section>
+        <Recordings />
         <section>
           <h3>{tr('Errors')}</h3>
           <Field label={tr('Panic threshold')} hint={tr('red light, siren, lounge')}>
@@ -294,11 +314,85 @@ function SettingsPopover() {
   );
 }
 
+// ---------- recordings ----------
+
+// Save everything this page has seen, or open a recording file to play it back
+function Recordings() {
+  const { project, team, live, openRecording } = useOffice(useShallow((s) => ({ project: s.project, team: s.team, live: s.mode === 'live' && !s.replayInfo, openRecording: s.openRecording })));
+  const [msg, setMsg] = useState('');
+  const fileRef = useRef(null);
+  const saveAll = () => {
+    const seen = seenEvents();
+    if (!seen.length) { setMsg(tr('Nothing to save yet: no live events in this page.')); return; }
+    download(buildRecording(seen, { project, team }));
+    setMsg(tr('Saved {n} events.', { n: seen.length }));
+  };
+  const open = async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    const rec = parseRecording(await f.text());
+    if (!rec) { setMsg(tr('That file is not an Agent Office recording.')); return; }
+    setMsg('');
+    openRecording(rec);
+  };
+  return (
+    <section>
+      <h3>{tr('Recordings')}</h3>
+      <div className="rec-row">
+        <button type="button" className="chip-btn" onClick={saveAll} disabled={!live}><Icon name="download" size={13} />{tr('Save the session so far')}</button>
+        <button type="button" className="chip-btn" onClick={() => fileRef.current?.click()}><Icon name="upload" size={13} />{tr('Open a recording…')}</button>
+        <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={open} />
+      </div>
+      {msg && <p className="field-note" role="status">{msg}</p>}
+      <p className="field-note">{tr('A recording holds your prompts, commands, file paths and your team’s names and looks. Share it only with people who may see them.')}</p>
+    </section>
+  );
+}
+
+// Record from now until you stop: then the file downloads
+function RecordButton() {
+  const { recording, setRecording, project, team, live } = useOffice(useShallow((s) => ({
+    recording: s.recording, setRecording: s.setRecording, project: s.project, team: s.team, live: s.mode === 'live' && !s.replayInfo,
+  })));
+  if (!live && !recording) return null;
+  const toggle = () => {
+    if (!recording) { setRecording({ since: Date.now() }); return; }
+    const rec = buildRecording(seenEvents(), { since: recording.since, project, team });
+    setRecording(null);
+    if (rec.events.length > (team?.length ? 1 : 0)) download(rec);
+  };
+  return (
+    <IconButton icon={recording ? 'stop' : 'record'} pressed={!!recording} className={recording ? 'rec-on' : ''} onClick={toggle}
+      label={recording ? tr('Stop recording and save the file') : tr('Record from now (saves a file you can replay)')} />
+  );
+}
+
 // ---------- team ----------
 
+function AgentStats({ a }) {
+  const marks = useOffice((s) => s.marks);
+  const t = useNow(30_000);
+  const st = useMemo(() => statsFor(marks, a, { t }), [marks, a, t]);
+  if (!st.tools && !st.done && !st.errors && !st.files) return null;
+  return (
+    <div className="detail-block">
+      <h4>{tr('Today')}</h4>
+      <div className="stats">
+        <div><b>{duration(st.activeMs)}</b><span>{tr('working')}</span></div>
+        <div><b>{st.tools}</b><span>{tr('tool calls')}</span></div>
+        <div><b>{st.files}</b><span>{tr('files changed')}</span></div>
+        <div><b>{st.done}</b><span>{tr('tasks done')}</span></div>
+        <div className={st.errors ? 'bad' : ''}><b>{st.errors}</b><span>{tr('errors')}</span></div>
+      </div>
+    </div>
+  );
+}
+
 function AgentDetail({ a }) {
-  const { follow, focusAgent, stopFollow, select, clearErrors } = useOffice(useShallow((s) => ({
+  const { follow, focusAgent, stopFollow, select, clearErrors, quiet } = useOffice(useShallow((s) => ({
     follow: s.follow, focusAgent: s.focusAgent, stopFollow: s.stopFollow, select: s.select, clearErrors: s.clearErrors,
+    quiet: quietMinutes(s.agents[a.id], s.agents, Date.now(), s.mode),
   })));
   const following = follow === a.id;
   const tools = Object.entries(a.tools ?? {}).sort((x, y) => y[1] - x[1]).slice(0, 8);
@@ -324,6 +418,12 @@ function AgentDetail({ a }) {
             {a.needs.text && <p>{a.needs.text}</p>}</div>
         </div>
       )}
+      {quiet > 0 && !bad && (
+        <div className="detail-quiet">
+          <Icon name="clock" size={16} />
+          <p>{tr('No activity for {n} min. A long command may still be running, or the session may have stopped.', { n: quiet })}</p>
+        </div>
+      )}
       {bad && (
         <div className="detail-bad">
           <Icon name="alert" size={16} />
@@ -337,6 +437,7 @@ function AgentDetail({ a }) {
         {a.errors > 0 && (<><dt>{tr('Errors')}</dt><dd>{a.errors} <button type="button" className="chip-btn" onClick={() => clearErrors(a.id)}>{tr('Clear')}</button></dd></>)}
       </dl>
 
+      <AgentStats a={a} />
       {tools.length > 0 && (
         <div className="detail-block">
           <h4>{tr('Tool calls')}</h4>
@@ -424,8 +525,30 @@ function EventsTab() {
   const rows = useMemo(() => filterFeed(source, { query, agent, feedMin: settings.feedMin }), [source, query, agent, settings.feedMin]);
   const fresh = frozen ? newSince(feed, frozen) : 0;
   const filtered = query || agent || settings.feedMin !== 'info';
+  // a moment picked on the timeline: scroll to the closest event and flash it
+  const jump = useOffice((s) => s.feedJump);
+  const listRef = useRef(null);
+  const [flash, setFlash] = useState(-1);
+  const [jumpNote, setJumpNote] = useState('');
+  useEffect(() => {
+    if (!jump) return;
+    useOffice.setState({ feedJump: null }); // handled: reopening the tab must not jump again
+    const i = nearestEntry(rows, jump.ts);
+    if (i < 0) { setJumpNote(tr('No events kept from that moment')); return; }
+    const far = Math.abs(rows[i].ts - jump.ts) > 10 * 60_000;
+    setJumpNote(far ? tr('Closest event kept: {time}', { time: rows[i].time }) : '');
+    setFlash(i);
+    requestAnimationFrame(() => listRef.current?.children[i]?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
+  }, [jump?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (flash < 0) return;
+    const t = setTimeout(() => setFlash(-1), 1800);
+    return () => clearTimeout(t);
+  }, [flash]);
   return (
     <>
+      <Timeline />
+      {jumpNote && <p className="field-note" role="status">{jumpNote}</p>}
       <div className="feed-tools">
         <label className="search">
           <Icon name="search" size={14} />
@@ -444,14 +567,14 @@ function EventsTab() {
           <Icon name="pause" size={13} />{tr('Paused')}{fresh > 0 ? ` · ${tr('{n} new', { n: fresh })}` : ''} — {tr('resume')}
         </button>
       )}
-      <ul className="feed" aria-live={paused ? 'off' : 'polite'} aria-relevant="additions">
+      <ul className="feed" ref={listRef} aria-live={paused ? 'off' : 'polite'} aria-relevant="additions">
         {!rows.length && (
           <li className="empty">{filtered ? tr('No events match these filters') : tr('Nothing yet')}</li>
         )}
         {rows.map((l, i) => {
           const vis = visibleSev(l.severity, settings);
           return (
-            <li key={l.key ? `${l.key}` : `${l.time}-${i}`} className={vis ? `sev-${vis}` : ''}>
+            <li key={l.key ? `${l.key}` : `${l.ts ?? l.time}-${i}`} className={`${vis ? `sev-${vis}` : ''} ${flash === i ? 'flash' : ''}`}>
               <time>{l.time}</time>
               <button type="button" className="who" style={{ color: l.color }} onClick={() => l.agent && inspect(l.agent)}
                 title={tr('Show {name}', { name: l.who })}>{l.who}</button>
@@ -530,12 +653,13 @@ function Tabs() {
 }
 
 export default function Panel() {
-  const { project, nWorking, nTotal, muted, toggleMute, settingsOpen, setSettingsOpen, helpOpen, setHelpOpen, setPanelOpen, tab, replay, boss, setBoss } = useOffice(useShallow((s) => {
+  const { project, nWorking, nTotal, muted, toggleMute, settingsOpen, setSettingsOpen, helpOpen, setHelpOpen, setPanelOpen, tab, replay, boss, setBoss, setOverviewOpen } = useOffice(useShallow((s) => {
     const list = Object.values(s.agents);
     return {
       project: s.project, nWorking: list.filter((a) => a.state === 'working').length, nTotal: list.length,
       muted: s.muted, toggleMute: s.toggleMute, settingsOpen: s.settingsOpen, setSettingsOpen: s.setSettingsOpen,
       helpOpen: s.helpOpen, setHelpOpen: s.setHelpOpen, setPanelOpen: s.setPanelOpen, tab: s.tab, replay: !!s.replayInfo, boss: s.boss, setBoss: s.setBoss,
+      setOverviewOpen: s.setOverviewOpen,
     };
   }));
 
@@ -550,6 +674,8 @@ export default function Panel() {
           </div>
         </div>
         <div className="p-tools">
+          {!replay && <IconButton icon="grid" label={tr('All offices on this computer (A)')} onClick={() => setOverviewOpen(true)} />}
+          <RecordButton />
           <IconButton icon={muted ? 'bellOff' : 'bell'} label={muted ? tr('Unmute alarms (M)') : tr('Mute alarms (M)')} pressed={muted} onClick={toggleMute} />
           <IconButton icon="gear" label={tr('Settings')} expanded={settingsOpen} controls="settings-pop" className={settingsOpen ? 'on' : ''} onClick={() => setSettingsOpen(!settingsOpen)} />
           <IconButton icon="help" label={tr('Keyboard shortcuts (?)')} expanded={helpOpen} className={helpOpen ? 'on' : ''} onClick={() => setHelpOpen(!helpOpen)} />

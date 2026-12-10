@@ -146,7 +146,8 @@ test('hook --codex posts to the office and prints nothing', async (t) => {
       let i;
       while ((i = buf.indexOf('\n\n')) >= 0) {
         const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
-        if (chunk.startsWith('data: ')) got.push(JSON.parse(chunk.slice(6)));
+        const data = chunk.split('\n').find((l) => l.startsWith('data: ')); // after an optional `id:` line
+        if (data) got.push(JSON.parse(data.slice(6)));
       }
     });
   });

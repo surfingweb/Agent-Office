@@ -220,14 +220,53 @@ describe('sub-agent tracking', () => {
     expect(o.tasks().map((t) => t.status)).toEqual(['completed', 'completed']);
   });
 
-  it('ignores Notification events (the free office shows them) without changing anyone', () => {
+  it('a permission prompt marks the agent whose tool call is blocked; its next tool call clears it', () => {
     const o = office();
     o.send(prompt(), spawn('t1', 'frontend'));
+    o.send({ hook: 'PreToolUse', tool: 'Bash', agent_type: 'frontend', session_id: 's1', tool_use_id: 'b1', input: { command: 'npm test' } });
+    o.send({ hook: 'Notification', session_id: 's1', notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
+    const seat = seatFor('frontend');
+    expect(o.agent(seat).needs).toMatchObject({ kind: 'approval', text: 'Claude needs your permission to use Bash' });
+    expect(o.agent('manager').needs ?? null).toBeNull();
+    o.send({ hook: 'PostToolUse', tool: 'Bash', agent_type: 'frontend', session_id: 's1', tool_use_id: 'b1' });
+    expect(o.agent(seat).needs).toBeNull();
+  });
+
+  it('the quiet "your turn" notification changes nobody; Stop ends any wait in the session', () => {
+    const o = office();
+    o.send(prompt());
     const before = JSON.stringify(o.s().agents);
-    const nEvents = o.events.length;
-    o.send({ hook: 'Notification', session_id: 's1', notification_type: 'permission_prompt', message: 'Claude needs your permission' } as HookEvent);
+    o.send({ hook: 'Notification', session_id: 's1', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' });
     expect(JSON.stringify(o.s().agents)).toBe(before);
-    expect(o.events.length).toBe(nEvents);
+    o.send({ hook: 'Notification', session_id: 's1', notification_type: 'elicitation_dialog', message: 'Pick one' });
+    expect(o.agent('manager').needs?.kind).toBe('question');
+    o.send(stop());
+    expect(o.agent('manager').needs).toBeNull();
+  });
+
+  it('a reconnect (resume) keeps a wait that is still open, and applies what was missed', () => {
+    const o = office();
+    o.send(prompt(), { hook: 'PreToolUse', tool: 'Bash', session_id: 's1', tool_use_id: 'b1' });
+    o.send({ hook: 'Notification', session_id: 's1', notification_type: 'permission_prompt', message: 'use Bash' });
+    expect(o.agent('manager').needs?.kind).toBe('approval');
+    o.send({ hook: 'Snapshot', team: [], services: [], resume: true, history: [] });
+    expect(o.agent('manager').needs?.kind).toBe('approval');
+    o.send({ hook: 'Snapshot', team: [], services: [], resume: true, history: [{ hook: 'PostToolUse', tool: 'Bash', session_id: 's1', tool_use_id: 'b1' }] });
+    expect(o.agent('manager').needs).toBeNull();
+  });
+
+  it('after a reload, the history brings back recent logs and who is still waiting', () => {
+    const o = office();
+    o.send({ hook: 'Snapshot', team: [], services: [], history: [
+      { hook: 'Log', agent: 'manager', severity: 'major', text: 'Traceback: boom', ts: 1 },
+      { hook: 'PreToolUse', tool: 'Bash', session_id: 's9', ts: 2 },
+      { hook: 'Notification', session_id: 's9', notification_type: 'permission_prompt', message: 'needs permission to use Bash', ts: 3 },
+      { hook: 'PreToolUse', tool: 'Read', session_id: 's8', ts: 4 },
+      { hook: 'Notification', session_id: 's8', notification_type: 'permission_prompt', message: 'answered already', ts: 5 },
+      { hook: 'PostToolUse', tool: 'Read', session_id: 's8', ts: 6 },
+    ] });
+    expect(o.logs().some((t) => t.includes('Traceback: boom'))).toBe(true);
+    expect(o.agent('manager').needs).toMatchObject({ kind: 'approval', text: 'needs permission to use Bash', at: 3 });
   });
 
   it('lets go of a sub-agent after a long silence', () => {

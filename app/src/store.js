@@ -5,7 +5,8 @@ import { tr, LOCALE } from './i18n.js';
 import { buildLayout, kindOf, KIND_COLOR, prettyName } from './layout.js';
 import { findPath } from './pathfinding.js';
 import { skyFor } from './sun.js';
-import { alarmSound } from './sound.js';
+import { alarmSound, chimeSound } from './sound.js';
+import { clock, now } from './clock.js';
 import { rank, maxSev, bump, normalize, serviceSeverity, mergeSettings, loadLocalSettings, saveLocalSettings, atLeast, LEVELS } from './severity.js';
 
 // Positions change every frame, so they live here rather than in the store (grid coordinates).
@@ -78,6 +79,8 @@ function makeAgent(def, L, index, inLounge) {
     needs: null, // { kind: 'approval' | 'question' | 'input', text, at, session } — Claude is waiting for you
     files: [], // recently touched files, newest first: { name, path, tool, time }
     tools: {}, // tool name -> calls seen
+    changed: {}, // files this agent wrote or edited: path -> true (for the stats)
+    seenAt: 0, // time of this agent's last live event (see activity.js: "no activity for …")
   };
 }
 
@@ -111,7 +114,25 @@ const savePrefs = (p) => { try { localStorage.setItem(PREF, JSON.stringify({ ...
 const prefs = loadPrefs();
 const TABS = ['team', 'events', 'services'];
 
-const stamp = () => new Date().toLocaleTimeString(LOCALE, { hour12: false });
+const FEED_MAX = 400;
+const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'apply_patch']);
+const MARKS_MAX = 6000;
+// Day/Night and the chime are shared by every office on this computer (the server keeps them in
+// its run folder); localStorage is only per office, because each office has its own port.
+let prefsBase = null; // the office server's address, once known
+export function setPrefsBase(base) { prefsBase = base; }
+function sharePrefs(p) {
+  if (!prefsBase) return;
+  fetch(`${prefsBase}/prefs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(p) }).catch(() => {});
+}
+export function applySharedPrefs(p) {
+  if (!p || typeof p !== 'object') return;
+  const s = useOffice.getState();
+  if (p.theme === 'day' || p.theme === 'night') s.setThemeMode(p.theme, { share: false });
+  if (typeof p.chime === 'boolean' && p.chime !== s.chime) s.setChime(p.chime, { share: false });
+}
+
+const stamp = () => new Date(now()).toLocaleTimeString(LOCALE, { hour12: false });
 const calmTimers = {};
 const initialTeam = normTeam(DEFAULT_TEAM);
 const initialLayout = buildLayout(initialTeam);
@@ -158,7 +179,7 @@ export const useOffice = create((set, get) => ({
 
   setMode: (mode) => {
     const L = get().layout;
-    set({ mode, agents: agentsFor(get().team, L, mode === 'live'), feed: [], services: {}, issues: {}, selected: null, follow: null, codexSeen: false });
+    set({ mode, agents: agentsFor(get().team, L, mode === 'live'), feed: [], marks: [], services: {}, issues: {}, selected: null, follow: null, codexSeen: false, feedJump: null });
   },
 
   // ---------- panel ----------
@@ -178,6 +199,39 @@ export const useOffice = create((set, get) => ({
   setFeedQuery: (feedQuery) => set({ feedQuery: str(feedQuery) }),
   setFeedAgent: (feedAgent) => set({ feedAgent: str(feedAgent) }),
   setFeedPaused: (feedPaused) => set({ feedPaused: !!feedPaused }),
+  // a soft chime when someone starts waiting for you (separate from the alarm, which `muted` also silences)
+  chime: prefs.chime !== false,
+  setChime: (chime, { share = true } = {}) => { chime = !!chime; savePrefs({ chime }); set({ chime }); if (share) sharePrefs({ chime }); },
+
+  // ---------- timeline ----------
+  // marks: what happened when, for the timeline and the stats: { agent, ts, kind, text }
+  // kind: 'tool' | 'prompt' | 'error' | 'needs' | 'done'
+  marks: [],
+  mark: (agent, kind, text = '') => {
+    const m = { agent, ts: now(), kind, text: str(text).slice(0, 80) };
+    set((s) => ({ marks: s.marks.length >= MARKS_MAX ? [...s.marks.slice(-(MARKS_MAX - 500)), m] : [...s.marks, m] }));
+  },
+  // a moment picked on the timeline: the feed scrolls to it
+  feedJump: null, // { ts, nonce }
+  jumpFeed: (ts) => set((s) => ({ feedJump: { ts, nonce: (s.feedJump?.nonce ?? 0) + 1 }, tab: 'events', panelOpen: true, feedQuery: '', feedAgent: '', feedPaused: false })),
+
+  // ---------- recording ----------
+  recording: null, // { since } while recording this session
+  setRecording: (recording) => set({ recording }),
+
+  // a recording opened from a file plays instead of the live office until it is closed
+  replayFile: null,
+  replayFrom: null,
+  openRecording: (rec) => set({ replayFile: rec, replayFrom: get().replayFrom ?? get().mode, settingsOpen: false }),
+  closeRecording: () => {
+    const back = get().replayFrom ?? 'live';
+    set({ replayFile: null, replayFrom: null, replayInfo: null });
+    get().setMode(back);
+  },
+
+  // ---------- all offices ----------
+  overviewOpen: false,
+  setOverviewOpen: (overviewOpen) => set({ overviewOpen, settingsOpen: false, helpOpen: false }),
 
   // ---------- camera ----------
   // One request at a time for the camera director (Look.jsx): glide to an agent, a room or the
@@ -201,9 +255,11 @@ export const useOffice = create((set, get) => ({
     get().focusAgent(id, { follow: get().follow === id });
   },
   setConn: (conn) => set({ conn }),
-  setThemeMode: (themeMode) => {
+  setThemeMode: (themeMode, { share = true } = {}) => {
+    if (themeMode !== 'day' && themeMode !== 'night') return;
     try { localStorage.setItem(THEME_KEY, themeMode); } catch {}
-    set({ themeMode, sky: skyFor(themeMode) });
+    if (themeMode !== get().themeMode) set({ themeMode, sky: skyFor(themeMode) });
+    if (share) sharePrefs({ theme: themeMode });
   },
   toggleMute: () => set({ muted: !get().muted }),
   select: (id) => set({ selected: get().selected === id ? null : id, follow: get().selected === id ? null : get().follow }),
@@ -306,7 +362,8 @@ export const useOffice = create((set, get) => ({
     else get().patch(id, { state });
   },
 
-  say: (id, text, ms = 3500, kind = '') => get().patch(id, { bubble: text, bubbleUntil: Date.now() + ms, bubbleKind: kind }),
+  // bubbles are for now: none while catching up on history
+  say: (id, text, ms = 3500, kind = '') => { if (!clock.quiet) get().patch(id, { bubble: text, bubbleUntil: Date.now() + ms, bubbleKind: kind }); },
 
   // level: legacy name ('info'|'warn'|'error') or a severity ('minor'…'critical'). With a key, identical lines group into one entry.
   log: (id, text, level = 'info', source = '', { key = null, count = null } = {}) => {
@@ -316,7 +373,7 @@ export const useOffice = create((set, get) => ({
     set((s) => {
       const a = s.agents[id];
       if (!a) return s;
-      const entry = { time, text, level: severity, severity, source, key, count: count ?? 1 };
+      const entry = { time, ts: now(), text, level: severity, severity, source, key, count: count ?? 1 };
       const merge = (list, extra) => {
         if (key) {
           const i = list.findIndex((e) => e.key === key);
@@ -331,7 +388,7 @@ export const useOffice = create((set, get) => ({
       };
       return {
         agents: { ...s.agents, [id]: { ...a, log: merge(a.log).slice(0, 60) } },
-        feed: merge(s.feed, { who: a.name, color: a.color, agent: id }).slice(0, 120),
+        feed: merge(s.feed, { who: a.name, color: a.color, agent: id }).slice(0, FEED_MAX),
       };
     });
   },
@@ -343,8 +400,11 @@ export const useOffice = create((set, get) => ({
     get().ensureAgent(id);
     const a = get().agents[id];
     if (!a) return;
-    const n = { kind: needs.kind, text: str(needs.text), session: str(needs.session), at: Date.now() };
+    const n = { kind: needs.kind, text: str(needs.text), session: str(needs.session), at: now(), ...(needs.unsure ? { unsure: needs.unsure } : {}) };
     get().patch(id, { needs: n });
+    get().mark(id, 'needs', n.text);
+    // only for a real session: not the demo, not a recording
+    if (n.kind !== 'input' && !clock.quiet && !get().muted && get().chime && get().mode === 'live' && !get().replayInfo) chimeSound();
     if (n.kind !== 'input') get().say(id, `✋ ${n.text || tr('Needs your OK')}`, 6000, 'needs');
     get().log(id, n.kind === 'input' ? tr('Waiting for your next message') : tr('Waiting for you: {text}', { text: n.text || tr('approval') }), 'info', 'Claude');
   },
@@ -355,13 +415,16 @@ export const useOffice = create((set, get) => ({
     const a = get().agents[id];
     if (!a || !tool) return;
     const tools = { ...a.tools, [tool]: (a.tools[tool] ?? 0) + 1 };
-    const path = str(input.file_path) || str(input.path);
+    const path = str(input.file_path) || str(input.path) || str(input.notebook_path);
     let files = a.files;
+    let changed = a.changed;
     if (path) {
       const name = path.split(/[\\/]/).pop() || path;
       files = [{ name, path, tool, time: stamp() }, ...a.files.filter((f) => f.path !== path)].slice(0, 12);
+      if (WRITE_TOOLS.has(tool) && !changed[path] && Object.keys(changed).length < 2000) changed = { ...changed, [path]: true };
     }
-    get().patch(id, { tools, files });
+    get().patch(id, { tools, files, changed });
+    get().mark(id, 'tool', tool);
   },
 
   // ---------- Problems ----------
@@ -379,7 +442,7 @@ export const useOffice = create((set, get) => ({
       key: k, agent: id, text, source, kind,
       severity: prev ? maxSev(prev.severity, severity) : severity,
       count: count ?? (prev ? prev.count + 1 : 1),
-      lastAt: Date.now(), firstAt: prev?.firstAt ?? Date.now(),
+      lastAt: now(), firstAt: prev?.firstAt ?? now(),
     };
     set({ issues: { ...s.issues, [k]: issue } });
     s.log(id, text, issue.severity, source, { key: k, count: issue.count });
@@ -389,7 +452,9 @@ export const useOffice = create((set, get) => ({
     const st = get().settings;
     const panicNow = atLeast(issue.severity, st.panicAt);
     // a repeated (grouped) line does not panic every time: only a new error or a raised severity
-    const fresh = !prev || rank(issue.severity) > rank(prev.severity) || Date.now() - prev.lastAt > 30_000;
+    if (!prev) get().mark(id, 'error', text); // one per problem, like the error badge
+    // a repeated line, or one replayed from history, does not panic or beep
+    const fresh = !clock.quiet && (!prev || rank(issue.severity) > rank(prev.severity) || now() - prev.lastAt > 30_000);
     if (panicNow && fresh) get().startPanic(id, text, issue.severity);
     else if (fresh && st.colorMode === 'status') get().say(id, `${issue.severity === 'minor' ? '⚠' : '❗'} ${text}`, 3500, `sev-${issue.severity}`);
     if (fresh && !get().muted && atLeast(issue.severity, st.sound)) alarmSound(issue.severity);

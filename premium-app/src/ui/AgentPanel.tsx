@@ -30,12 +30,20 @@ export function AgentPanel({ id }: { id: AgentId }) {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <h2 className="truncate text-[16px] font-bold">{a.name}</h2>
-            <StatusPill status={a.status} />
+            <StatusPill status={a.status} needs={a.needs} />
           </div>
           <div className="text-[12px] text-muted">{a.role} · {PLACE[a.place] ?? a.place}</div>
         </div>
         <button onClick={() => s.select(null)} className="rounded-md px-2 py-1 text-muted hover:bg-white/8 hover:text-ink" aria-label="Close">✕</button>
       </div>
+
+      {a.needs && (
+        <div className="border-b border-line bg-amber-400/10 p-3 text-[12.5px] text-amber-200">
+          <b>✋ {a.needs.kind === 'question' ? `${a.name} has a question` : `${a.name} needs your OK`}</b>
+          {a.needs.text && <p className="mt-0.5 text-amber-100/80">{a.needs.text}</p>}
+          <p className="mt-1 text-[11px] text-amber-200/70">Answer in your Claude terminal.</p>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-1.5 border-b border-line p-3">
         <Btn variant="primary" onClick={() => s.openChat(id)} disabled={!can.chat}>💬 Talk</Btn>

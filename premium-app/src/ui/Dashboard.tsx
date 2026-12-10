@@ -87,7 +87,7 @@ function AgentActivity() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="truncate text-[13px] font-semibold">{a.name} <span className="font-normal text-muted">· {PROFILES[id].role.replace(' Agent', '')}</span></span>
-                  <StatusPill status={a.status} />
+                  <StatusPill status={a.status} needs={a.needs} />
                 </div>
                 <div className="mt-1 flex items-center gap-2">
                   <span className="truncate text-[11px] text-muted">{t ? t.title : a.place === 'meeting' ? 'In the meeting room' : a.place === 'coffee' ? 'Coffee break' : a.place === 'security' ? 'In Cyber Security' : '—'}</span>

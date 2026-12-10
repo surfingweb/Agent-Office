@@ -1,3 +1,5 @@
+import { useNow } from './ui/useNow.js';
+import { quietMinutes } from './activity.js';
 import { useEffect, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
@@ -33,6 +35,8 @@ export default function Agent({ id }) {
   const settings = useOffice((s) => s.settings);
   const vis = shownSev(a, settings);
   const asking = needsYou(a);
+  const tNow = useNow(30_000);
+  const quiet = useOffice((s) => quietMinutes(s.agents[id], s.agents, tNow, s.mode));
   const sevColor = vis || !asking ? sevColorOf(vis) : NEEDS_COLOR;
   const sevRank = vis ? rank(vis) : 0;
 
@@ -145,7 +149,9 @@ export default function Agent({ id }) {
             {codexSeen && a.source && <span className={`tag-src ${a.source}`}>{a.source === 'codex' ? 'CODEX' : 'CLAUDE'}</span>}
             {a.needs
               ? <span className={`tag-needs ${a.needs.kind}`}>· {a.needs.kind === 'input' ? tr('your turn') : a.needs.kind === 'question' ? tr('has a question') : tr('needs your OK')}</span>
-              : <span className="tag-state">· {STATE_LABEL(a.state)}</span>}
+              : quiet
+                ? <span className="tag-quiet" title={tr('No event from this agent for {n} min', { n: quiet })}>· {tr('no activity {n}m', { n: quiet })}</span>
+                : <span className="tag-state">· {STATE_LABEL(a.state)}</span>}
             {a.errors > 0 && <span className="tag-err">{a.errors}</span>}
           </div>
         </div>

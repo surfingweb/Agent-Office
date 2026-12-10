@@ -53,10 +53,29 @@ export interface HookEvent {
   ts?: number;
   async?: boolean;
   logs?: HookEvent[];
+  /** Snapshot (1.9+): what happened before this page connected. */
+  history?: HookEvent[];
+  /** Snapshot (1.9+): true when `history` holds only what this page missed (a reconnect). */
+  resume?: boolean;
   services?: HookEvent[];
+  /** Notification: Claude is waiting for the user. */
+  message?: string;
+  title?: string;
+  notification_type?: string;
   /** 'codex' for events from the Codex CLI hook; Claude Code events have none. */
   source?: string;
 }
+
+// Claude's Notification types that mean "a person must act now" (the free office's NEEDS_KIND, minus
+// the quiet idle prompt)
+const WAIT_KIND: Record<string, 'approval' | 'question'> = {
+  permission_prompt: 'approval', elicitation_dialog: 'question', elicitation_url_dialog: 'question', agent_needs_input: 'question',
+};
+const waitKind = (ev: HookEvent) =>
+  WAIT_KIND[ev.notification_type ?? ''] ?? (!ev.notification_type && /permission/i.test(ev.message ?? '') ? 'approval' : null);
+/** Events that end any wait in their session, and events that show one agent is moving again. */
+const SESSION_RESET = new Set(['UserPromptSubmit', 'Stop', 'StopFailure', 'SessionStart', 'SessionEnd']);
+const ACTOR_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStop']);
 
 /** One running sub-agent (keyed by its spawn's tool_use_id). */
 interface OpenTask {
@@ -448,6 +467,43 @@ export class PluginAdapter implements AgentDataAdapter {
     for (const [id, s] of this.sources) this.patch(id, { source: s });
   }
 
+  // ---------- waiting for the user ----------
+  // seat -> session it waits in; session -> seat of its newest tool call (the one a permission prompt blocks)
+  private waits = new Map<AgentId, string>();
+  private lastToolSeat = new Map<string, AgentId>();
+  private wait(seat: AgentId, session: string, kind: 'approval' | 'question', text: string, at = now()) {
+    this.waits.set(seat, session);
+    this.patch(seat, { needs: { kind, text, at } });
+  }
+  private unwait(seat: AgentId) {
+    if (!this.waits.delete(seat)) return;
+    this.patch(seat, { needs: null });
+  }
+  private clearWaits(ev: HookEvent) {
+    if (!this.waits.size) return;
+    const session = ev.session_id ?? '';
+    if (SESSION_RESET.has(ev.hook)) {
+      for (const [seat, s] of [...this.waits]) if (!session || !s || s === session) this.unwait(seat);
+    } else if (ACTOR_EVENTS.has(ev.hook)) {
+      const who = ev.hook === 'SubagentStop' ? (ev.agent_type ? seatFor(ev.agent_type) : undefined) : this.actor(ev);
+      if (who && this.waits.get(who) !== undefined && (!session || !this.waits.get(who) || this.waits.get(who) === session)) this.unwait(who);
+    }
+  }
+  /** After a reload: who was still waiting when the page opened (from the server's history). */
+  private restoreWaits(history: HookEvent[]) {
+    const open = new Map<string, { seat: AgentId; kind: 'approval' | 'question'; text: string; at: number } | null>();
+    const lastSeat = new Map<string, AgentId>();
+    for (const e of history) {
+      const s = e.session_id ?? '';
+      if (e.hook === 'PreToolUse' && !SPAWN.has(e.tool ?? '')) lastSeat.set(s, e.agent_type ? seatFor(e.agent_type) : 'manager');
+      if (e.hook === 'Notification') {
+        const kind = waitKind(e);
+        if (kind) open.set(s, { seat: lastSeat.get(s) ?? 'manager', kind, text: short(e.message || e.title || '', 120), at: e.ts ?? now() });
+      } else if (SESSION_RESET.has(e.hook) || ACTOR_EVENTS.has(e.hook)) open.set(s, null);
+    }
+    for (const [session, w] of open) if (w) this.wait(w.seat, session, w.kind, w.text, w.at);
+  }
+
   // ---------- events ----------
 
   /** Public for tests and recordings: one hook event from the plugin server. */
@@ -459,6 +515,7 @@ export class PluginAdapter implements AgentDataAdapter {
     this.noteSource(ev);
     // only Claude Code / Codex session events count as activity (not log watchers or settings)
     if (!['Snapshot', 'Settings', 'Team', 'Log', 'Service'].includes(ev.hook)) this.lastEventAt = now();
+    if (ev.hook !== 'Notification') this.clearWaits(ev);
     switch (ev.hook) {
       case 'Snapshot': {
         // sent on every (re)connect: whatever was running may have ended while we were away
@@ -466,7 +523,31 @@ export class PluginAdapter implements AgentDataAdapter {
         this.setPrefs(ev.severity);
         if (Array.isArray(ev.team)) this.team(ev.team);
         for (const sv of ev.services ?? []) this.serviceEvent(sv);
-        for (const l of (ev.logs ?? []).slice(-15)) this.logEvent(l);
+        // servers before 1.9 send recent logs; 1.9+ sends its history (logs included)
+        const history = Array.isArray(ev.history) ? ev.history.filter((e) => e && typeof e === 'object') : [];
+        const logs = [...(ev.logs ?? []), ...history.filter((e) => e.hook === 'Log')];
+        for (const l of logs.slice(-15)) this.logEvent(l);
+        if (ev.resume) {
+          // a reconnect: the waits we know stand; the missed events can open or end them
+          for (const e of history) {
+            if (e.hook === 'Notification') this.handle(e);
+            else this.clearWaits(e);
+            if (e.hook === 'Log') this.logEvent(e);
+          }
+          return;
+        }
+        for (const seat of [...this.waits.keys()]) this.unwait(seat);
+        this.restoreWaits(history);
+        return;
+      }
+      case 'Notification': {
+        const kind = waitKind(ev);
+        if (!kind) return; // the quiet "your turn" and other notices: nothing to show here
+        const seat = this.lastToolSeat.get(session) ?? this.actor(ev);
+        this.fill(seat);
+        const text = short(ev.message || ev.title || '', 120);
+        this.wait(seat, session, kind, text);
+        this.log(seat, 'status', `Waiting for you: ${text || (kind === 'approval' ? 'approval' : 'a question')}`);
         return;
       }
       case 'Team':
@@ -522,6 +603,7 @@ export class PluginAdapter implements AgentDataAdapter {
       case 'PreToolUse': {
         if (SPAWN.has(tool)) { this.spawn(ev, src); return; }
         const who = this.actor(ev);
+        this.lastToolSeat.set(session, who);
         this.fill(who);
         this.mark(who, src);
         this.touch(who);
