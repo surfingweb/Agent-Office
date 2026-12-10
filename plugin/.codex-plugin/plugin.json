@@ -1,6 +1,6 @@
 {
   "name": "agent-office",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "A 3D office in your browser for Codex (and Claude Code). Sub-agents walk to their desks, every command and file edit shows up as a speech bubble, and failed commands make the agent panic. Run Codex and Claude Code side by side and each agent wears a CODEX or CLAUDE tag. Runs locally and uses no model tokens.",
   "author": {
     "name": "GENERAL009"

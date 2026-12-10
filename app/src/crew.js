@@ -10,8 +10,13 @@
 //   skin     fair | light | tan | olive | brown | deep, or a #hex colour
 //   hair     black | dark | brown | auburn | blond | gray | red | white, or a #hex colour
 //   style    short | side | long | curly | buzz | bun | ponytail | bald
-//   beard    true | false          glasses  true | false
-//   shirt    #hex (default: the role colour)   pants #hex   shoes #hex
+//   beard    full | mustache | goatee | none   (true = full, false = none)
+//   beardColor  like hair (default: the hair colour)
+//   glasses  true | false
+//   top      tee | plaid | suit    (default tee)
+//   shirt    #hex (default: the role colour; a suit's jacket)
+//   shirt2   #hex: a plaid's lines (default off-white)   tie #hex: a suit's tie (default: the role colour)
+//   pants #hex   shoes #hex
 //
 // Every field is optional; an unknown or invalid value falls back to the generated look.
 const hash = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
@@ -22,6 +27,8 @@ export const HAIR = {
   red: '#b4432a', white: '#e8e6e1',
 };
 export const STYLES = ['short', 'side', 'long', 'curly', 'buzz', 'bun', 'ponytail', 'bald'];
+export const BEARDS = ['full', 'mustache', 'goatee'];
+export const TOPS = ['tee', 'plaid', 'suit'];
 
 const FIXED = {
   manager: { name: 'Michael', skin: SKIN.light, hair: HAIR.dark, style: 'side', beard: true, pants: '#2b2f3a', shoes: '#1c1c20' },
@@ -77,9 +84,17 @@ export function parseLook(look) {
   const hair = named(HAIR)(look.hair); if (hair) out.hair = hair;
   const style = typeof look.style === 'string' ? look.style.trim().toLowerCase() : '';
   if (STYLES.includes(style)) out.style = style;
-  if (typeof look.beard === 'boolean') out.beard = look.beard;
+  if (typeof look.beard === 'boolean') out.beard = look.beard; // true = full
+  else if (typeof look.beard === 'string') {
+    const b = look.beard.trim().toLowerCase();
+    if (BEARDS.includes(b)) out.beard = b;
+    else if (b === 'none') out.beard = false;
+  }
+  const beardColor = named(HAIR)(look.beardColor); if (beardColor) out.beardColor = beardColor;
   if (typeof look.glasses === 'boolean') out.glasses = look.glasses;
-  for (const k of ['shirt', 'pants', 'shoes']) { const c = hex(look[k]); if (c) out[k] = c; }
+  const top = typeof look.top === 'string' ? look.top.trim().toLowerCase() : '';
+  if (TOPS.includes(top)) out.top = top;
+  for (const k of ['shirt', 'shirt2', 'tie', 'pants', 'shoes']) { const c = hex(look[k]); if (c) out[k] = c; }
   return out;
 }
 

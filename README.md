@@ -262,6 +262,28 @@ Your choice is saved in this browser. A project can set its own defaults and rul
 
 The team comes from `team` in this file, otherwise from your project's `.claude/agents/*.md`, otherwise the three agents the plugin ships (`backend`, `frontend`, `devops`). Changes are picked up within two seconds: new roles get a room and walk in through the front door.
 
+### Custom looks
+
+Each team member is a person with a generated name and look. Give a team entry a `look` to make it someone you know (every field is optional; anything invalid falls back to the generated look):
+
+```json
+{ "id": "routing", "name": "Sam · Routing",
+  "look": { "name": "Sam", "skin": "fair", "hair": "dark", "style": "short", "beard": "mustache",
+            "top": "plaid", "shirt": "#8b2f2f", "shirt2": "#f0ebe0" } }
+```
+
+| Field | Values |
+|---|---|
+| `name` | The person's first name (the entry's `name` stays the role on the room sign) |
+| `skin` | `fair` `light` `tan` `olive` `brown` `deep`, or a `#hex` colour |
+| `hair` | `black` `dark` `brown` `auburn` `blond` `gray` `red` `white`, or `#hex` |
+| `style` | `short` `side` `long` `curly` `buzz` `bun` `ponytail` `bald` |
+| `beard` | `full` `mustache` `goatee` (mustache and chin) `none`; `true` / `false` also work |
+| `beardColor` | Like `hair`; defaults to the hair colour |
+| `glasses` | `true` / `false` |
+| `top` | `tee` (default), `plaid` (long sleeves, `shirt2` is the line colour) or `suit` (`shirt` is the jacket, `tie` the tie) |
+| `shirt` `shirt2` `tie` `pants` `shoes` | `#hex` colours |
+
 | Environment variable | Default | Meaning |
 |---|---|---|
 | `AGENT_OFFICE_PORT` | `4777` | First port to try; the next 13 are fallbacks |

@@ -4,6 +4,21 @@ import { stopLive } from '../src/live.js';
 import { S } from './helpers.js';
 
 describe('parseLook', () => {
+  it('beards: full, mustache, goatee or none; true and false still work', () => {
+    expect(parseLook({ beard: 'Mustache' })).toEqual({ beard: 'mustache' });
+    expect(parseLook({ beard: 'goatee', beardColor: 'red' })).toEqual({ beard: 'goatee', beardColor: HAIR.red });
+    expect(parseLook({ beard: 'none' })).toEqual({ beard: false });
+    expect(parseLook({ beard: true })).toEqual({ beard: true }); // drawn as full
+    expect(parseLook({ beard: false })).toEqual({ beard: false });
+    expect(parseLook({ beard: 'sideburns', beardColor: 'nope' })).toEqual({});
+  });
+
+  it('tops: tee, plaid with its line colour, suit with a tie colour', () => {
+    expect(parseLook({ top: 'Plaid', shirt: '#7a2f2f', shirt2: '#f0ebe0' })).toEqual({ top: 'plaid', shirt: '#7a2f2f', shirt2: '#f0ebe0' });
+    expect(parseLook({ top: 'suit', tie: '#c8121e' })).toEqual({ top: 'suit', tie: '#c8121e' });
+    expect(parseLook({ top: 'hoodie', tie: 'red' })).toEqual({});
+  });
+
   it('keeps valid fields and resolves named colours', () => {
     expect(parseLook({ name: 'Sam', skin: 'light', hair: 'brown', style: 'short', beard: true })).toEqual({
       name: 'Sam', skin: SKIN.light, hair: HAIR.brown, style: 'short', beard: true,
