@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useOffice, type CameraPreset } from '../store/useOffice';
+import logoUrl from '../assets/pepper.png';
 import { SHOTS } from '../scene/shots';
 
 /** Which tools feed the live office: Claude Code, Codex, or both (agents carry `source` once Codex is seen). */
@@ -83,7 +84,7 @@ export function TopBar() {
   return (
     <header className="pointer-events-auto flex flex-wrap items-center gap-2 px-4 pt-3">
       <div className="panel flex items-center gap-3 px-3 py-2">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-400 to-fuchsia-500 text-sm font-black text-slate-950">AI</div>
+        <img src={logoUrl} alt="" width={32} height={32} className="h-8 w-8 drop-shadow" />
         <div className="leading-tight">
           <div className="text-[14px] font-bold">Agent Office</div>
           <div className="flex items-center gap-1.5 text-[11px] text-muted"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />{Object.values(s.agents).filter((a) => !a.vacant).length} agents online</div>

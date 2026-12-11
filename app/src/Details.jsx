@@ -7,6 +7,8 @@ import { useOffice } from './store.js';
 import { rank } from './severity.js';
 import { tr } from './i18n.js';
 import { reducedMotion } from './motion.js';
+import PepperStatue from './Pepper.jsx';
+import logoUrl from './assets/pepper.png';
 
 const METAL = '#1f232a';
 const OAK = '#c9a27a';
@@ -16,7 +18,7 @@ function textTexture(text, { w = 1024, h = 160, color = '#fff', font = '700 92px
   c.width = w; c.height = h;
   const g = c.getContext('2d');
   g.fillStyle = color; g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText(text, w / 2, h / 2 + 4);
+  g.fillText(text, w / 2, h / 2 + 4, w * 0.96); // a long text is squeezed to fit, not cut off
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -398,13 +400,17 @@ function Clock() {
 
 function Sign() {
   const project = useOffice((s) => s.project);
-  const tex = useMemo(() => textTexture(project ? `AGENT OFFICE · ${String(project).toUpperCase()}` : 'AGENT OFFICE', { color: '#1b1f27' }), [project]);
+  // the name sits right of the logo: a 2.95 × 0.5 m area, so a canvas of the same shape
+  const tex = useMemo(() => textTexture(project ? `AGENT OFFICE · ${String(project).toUpperCase()}` : 'AGENT OFFICE', { w: 944, color: '#1b1f27' }), [project]);
   useDispose(tex);
+  const logo = useMemo(() => { const t = new THREE.TextureLoader().load(logoUrl); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }, []);
+  useDispose(logo);
   return (
     <group position={[0, 1.12, 0.07]}>
       <RoundedBox args={[3.4, 0.42, 0.04]} radius={0.02}><meshStandardMaterial color="#f7f5f1" /></RoundedBox>
-      <mesh position-z={0.022}><planeGeometry args={[3.3, 0.5]} /><meshBasicMaterial map={tex} transparent toneMapped={false} /></mesh>
-      <mesh position={[-1.55, 0, 0.025]}><circleGeometry args={[0.1, 20]} /><meshBasicMaterial color="#f0a548" /></mesh>
+      <mesh position={[0.18, 0, 0.022]}><planeGeometry args={[2.95, 0.5]} /><meshBasicMaterial map={tex} transparent toneMapped={false} /></mesh>
+      {/* the office logo, left of the name */}
+      <mesh position={[-1.47, 0, 0.022]}><planeGeometry args={[0.3, 0.3]} /><meshBasicMaterial map={logo} transparent toneMapped={false} /></mesh>
     </group>
   );
 }
@@ -449,6 +455,7 @@ const COMPONENTS = {
   standBoard: StandBoard, armchairs: Armchair, globe: Globe, floorLamp: FloorLamp, printer: Printer, coatRack: CoatRack,
   loungeChair: LoungeChair, easel: Easel, deviceLab: DeviceLab, phoneStand: PhoneStand, beanBag: BeanBag, fridge: Fridge,
   arcade: Arcade, waterCooler: WaterCooler, vending: Vending, bench: Bench, clock: Clock, sign: Sign,
+  pepper: () => <PepperStatue scale={0.85} />, // the office logo, on a plinth inside the entrance
 };
 
 export default function Decor({ L, item }) {

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="plugin/.claude-plugin/icon.png" width="96" alt="Agent Office 3D icon">
+<img src="plugin/.claude-plugin/icon.png" width="96" alt="Agent Office logo: a red pepper">
 
 # Agent Office 3D
 

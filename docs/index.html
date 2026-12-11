@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agent Office 3D — a Claude Code plugin</title>
 <meta name="description" content="Watch your Claude Code sub-agents, Docker containers and terminal logs at work in a 3D office.">
-<link rel="icon" href="../plugin/.claude-plugin/icon.png">
+<link rel="icon" type="image/png" href="logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800;900&family=Overpass+Mono:wght@400;600&display=swap" rel="stylesheet">
@@ -41,6 +41,7 @@ img { max-width: 100%; display: block; }
 /* ---------- hero: sky + lobby directory ---------- */
 .hero { position: relative; background: linear-gradient(180deg, var(--sky-top) 0%, #8cbbe9 45%, var(--sky-low) 100%); color: #fff; padding: 72px 0 0; overflow: hidden; }
 .hero-grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 48px; align-items: start; }
+.hero-logo { display: block; width: 84px; height: 84px; margin: 0 0 14px -6px; filter: drop-shadow(0 6px 14px rgba(20, 40, 80, 0.3)); }
 .hero h1 { font-weight: 900; font-size: clamp(44px, 7vw, 86px); line-height: 0.95; letter-spacing: -0.02em; margin: 0 0 22px; color: #fff; text-wrap: balance; }
 .hero .lede { font-size: 21px; line-height: 1.5; color: #f3f8fe; margin: 0 0 28px; max-width: 34ch; }
 .install { background: rgba(28, 36, 48, 0.86); border-radius: 10px; padding: 14px 18px; display: flex; align-items: center; gap: 14px; max-width: 560px; }
@@ -141,6 +142,7 @@ footer a { color: #fff; }
 <header class="hero">
   <div class="wrap hero-grid">
     <div>
+      <img class="hero-logo" src="logo.png" width="84" height="84" alt="">
       <h1>Agent Office 3D</h1>
       <p class="lede">
         <span>A Claude Code plugin that gives every sub-agent a desk. Watch them work, see your containers fail, walk in and read their screens.</span>

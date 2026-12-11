@@ -176,6 +176,7 @@ export function buildLayout(team) {
   const corridor = { id: 'corridor', kind: 'corridor', name: '', x: [1, W - 2], z: [9, 12] };
   rooms.push(corridor);
   add('waterCooler', [[1, 12]]);
+  add('pepper', [[1, 9]]); // the logo statue, in the corner across from the water cooler
   add('vending', [[W - 2, 9]]);
   for (let c = 1; c < cols; c++) add('bench', [[c * COL + 2, 12], [c * COL + 3, 12]]);
   decor.push({ type: 'clock', at: [8.6, 8] });

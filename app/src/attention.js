@@ -1,6 +1,7 @@
 // When Claude starts waiting for you: put the count in the tab title and, if you turned desktop
 // alerts on, show a system notification while the page is not in front.
 import { useOffice } from './store.js';
+import logoUrl from './assets/pepper.png';
 import { tr } from './i18n.js';
 
 // agent ids that need a person now (approval or a question), oldest first
@@ -35,7 +36,7 @@ export function watchAttention() {
       if (document.visibilityState === 'visible' && document.hasFocus()) continue;
       try {
         const n = new Notification(tr('{name} {what}', { name: a.name, what: a.needs.kind === 'question' ? tr('has a question') : tr('needs your OK') }), {
-          body: a.needs.text || tr('Answer in your Claude terminal.'), tag: `agent-office-${id}`, silent: false,
+          body: a.needs.text || tr('Answer in your Claude terminal.'), tag: `agent-office-${id}`, silent: false, icon: logoUrl,
         });
         n.onclick = () => { window.focus(); useOffice.getState().inspect(id); n.close(); };
       } catch { /* some browsers only allow notifications from a service worker */ }

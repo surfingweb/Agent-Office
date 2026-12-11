@@ -17,6 +17,7 @@ import { fetchOffices } from '../offices.js';
 import { filterFeed, newSince } from '../feed.js';
 import { SHORTCUTS } from '../keys.js';
 import Icon from './Icon.jsx';
+import logoUrl from '../assets/pepper.png';
 
 const CONN = {
   off: [tr('Not connected'), '#8f9bb3'],
@@ -667,7 +668,7 @@ export default function Panel() {
     <aside className="panel" aria-label={tr('Office panel')}>
       <header className="p-head">
         <div className="p-title">
-          <h1>{tr('Agent Office')}</h1>
+          <h1><img src={logoUrl} className="p-logo" alt="" width="22" height="22" />{tr('Agent Office')}</h1>
           <div className="project-row">
             {project && <span className="project-name" title={tr('Project')}>{project}</span>}
             {!replay && <OfficeSwitcher />}
